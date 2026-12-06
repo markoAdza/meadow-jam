@@ -1,7 +1,7 @@
 /** What happens to the profile around a level: winning, daily goals, notes, and the shop. */
 import { NOTES, type PersonalNote } from '../config/personal';
 import { ready, type Achievement } from './achievements';
-import { DECOR, HATS, THEMES } from './cosmetics';
+import { SHELVES, type Shelf, type Slot } from './cosmetics';
 import { allDone, createDaily, extendDayStreak, recordWin, type DailyGoal } from './daily';
 import { DAILY_BONUS_ACORNS, HELPER_CAP, HELPER_PRICE, levelReward, type HelperKind, type WinSummary } from './economy';
 import type { Game } from './game';
@@ -100,14 +100,48 @@ export function buyHelper(p: Profile, kind: HelperKind): BuyResult {
   return 'ok';
 }
 
-export function buyItem(p: Profile, type: 'hats' | 'themes' | 'decor', id: string): BuyResult {
-  const list = type === 'hats' ? HATS : type === 'themes' ? THEMES : DECOR;
-  const item = list.find((x) => x.id === id);
+export function buyItem(p: Profile, shelf: Shelf, id: string): BuyResult {
+  const { items, owned } = SHELVES[shelf];
+  const item = items.find((x) => x.id === id);
   if (!item || item.price === null) return 'unavailable';
-  if (p.owned[type].includes(id)) return 'owned';
+  if (p.owned[owned].includes(id)) return 'owned';
   if (!pay(p, item.price)) return 'poor';
-  p.owned[type].push(id);
-  if (type === 'hats') p.hat = id;
-  if (type === 'themes') p.theme = id;
+  p.owned[owned].push(id);
+  if (shelf === 'theme') p.theme = id;
   return 'ok';
+}
+
+export const owns = (p: Profile, shelf: Shelf, id: string): boolean => p.owned[SHELVES[shelf].owned].includes(id);
+
+/** Puts an owned item on one family (null takes it off). */
+export function equip(p: Profile, species: number, slot: Slot, id: string | null): boolean {
+  const look = p.looks[species];
+  if (!look) return false;
+  if (id !== null && !owns(p, slot, id)) return false;
+  look[slot] = id;
+  return true;
+}
+
+/** Dresses every family the same in this slot. */
+export function equipAll(p: Profile, slot: Slot, id: string | null): boolean {
+  if (id !== null && !owns(p, slot, id)) return false;
+  for (const look of p.looks) look[slot] = id;
+  return true;
+}
+
+export const NAME_MAX = 12;
+
+/** Trims and shortens a family name; drops control characters. */
+export function cleanName(raw: string): string {
+  const visible = Array.from(raw).filter((ch) => (ch.codePointAt(0) ?? 0) >= 32 && ch.codePointAt(0) !== 127);
+  const flat = visible.join('').replace(/\s+/g, ' ').trim();
+  return Array.from(flat).slice(0, NAME_MAX).join('').trim();
+}
+
+/** Names a family. Its name shows on its tag, so it needs to wear one. */
+export function setFamilyName(p: Profile, species: number, raw: string): boolean {
+  const look = p.looks[species];
+  if (!look || look.tag === null) return false;
+  look.name = cleanName(raw);
+  return true;
 }

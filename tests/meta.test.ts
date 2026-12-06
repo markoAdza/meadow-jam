@@ -1,10 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { ACHIEVEMENTS, collect, metricValue, ready } from '../src/game/achievements';
-import { DECOR, HATS, THEMES } from '../src/game/cosmetics';
+import { SHELVES, SLOTS, type Shelf } from '../src/game/cosmetics';
 import { createDaily, extendDayStreak, recordWin, visibleDayStreak } from '../src/game/daily';
 import { Game } from '../src/game/game';
 import { generateLevel, replayPlan } from '../src/game/generator';
-import { applyWin, buyHelper, buyItem } from '../src/game/meta';
+import { NAME_MAX, applyWin, buyHelper, buyItem, cleanName, equip, equipAll, setFamilyName } from '../src/game/meta';
 import { defaultProfile, mergeProfile } from '../src/game/profile';
 import { NOTES } from '../src/config/personal';
 
@@ -49,15 +49,24 @@ describe('achievements', () => {
     const ids = new Set(ACHIEVEMENTS.map((a) => a.id));
     expect(ids.size).toBe(ACHIEVEMENTS.length);
     for (const a of ACHIEVEMENTS) {
-      if (a.reward.kind === 'hat') expect(HATS.some((h) => h.id === (a.reward as { id: string }).id)).toBe(true);
-      if (a.reward.kind === 'theme') expect(THEMES.some((h) => h.id === (a.reward as { id: string }).id)).toBe(true);
-      if (a.reward.kind === 'decor') expect(DECOR.some((h) => h.id === (a.reward as { id: string }).id)).toBe(true);
+      const r = a.reward;
+      if (r.kind === 'item') expect(SHELVES[r.shelf].items.some((x) => x.id === r.id), `${a.id} → ${r.shelf}:${r.id}`).toBe(true);
     }
     // Achievement-only items are all reachable.
-    for (const list of [HATS, THEMES, DECOR]) {
-      for (const item of list.filter((x) => x.price === null)) {
-        expect(ACHIEVEMENTS.some((a) => 'id' in a.reward && a.reward.id === item.id), item.id).toBe(true);
+    for (const shelf of Object.keys(SHELVES) as Shelf[]) {
+      for (const item of SHELVES[shelf].items.filter((x) => x.price === null)) {
+        expect(
+          ACHIEVEMENTS.some((a) => a.reward.kind === 'item' && a.reward.shelf === shelf && a.reward.id === item.id),
+          `${shelf}:${item.id}`,
+        ).toBe(true);
       }
+    }
+  });
+
+  it('every shelf has unique ids', () => {
+    for (const shelf of Object.keys(SHELVES) as Shelf[]) {
+      const ids = SHELVES[shelf].items.map((x) => x.id);
+      expect(new Set(ids).size, shelf).toBe(ids.length);
     }
   });
 
@@ -116,10 +125,68 @@ describe('shop', () => {
     p.acorns = 1000;
     expect(buyHelper(p, 'undo')).toBe('ok');
     expect(p.helpers.undo).toBe(3);
-    expect(buyItem(p, 'hats', 'flower')).toBe('ok');
-    expect(p.hat).toBe('flower');
-    expect(buyItem(p, 'hats', 'flower')).toBe('owned');
-    expect(buyItem(p, 'hats', 'crown')).toBe('unavailable');
+    expect(buyItem(p, 'hat', 'flower')).toBe('ok');
+    expect(p.owned.hats).toContain('flower');
+    expect(buyItem(p, 'hat', 'flower')).toBe('owned');
+    expect(buyItem(p, 'hat', 'crown')).toBe('unavailable');
+    p.acorns = 0;
+    expect(buyItem(p, 'theme', 'autumn')).toBe('poor');
+    p.acorns = 5000;
+    expect(buyItem(p, 'theme', 'autumn')).toBe('ok');
+    expect(p.theme).toBe('autumn');
+  });
+
+  it('sells every dress-up slot into its own pocket', () => {
+    const p = defaultProfile();
+    p.acorns = 100_000;
+    for (const slot of SLOTS) {
+      const first = SHELVES[slot].items.find((x) => x.price !== null && x.price > 0)!;
+      expect(buyItem(p, slot, first.id), slot).toBe('ok');
+      expect(p.owned[SHELVES[slot].owned]).toContain(first.id);
+    }
+  });
+
+  it('dresses each family on its own, only in things she owns', () => {
+    const p = defaultProfile();
+    p.acorns = 1000;
+    expect(equip(p, 0, 'hat', 'bow')).toBe(false);
+    buyItem(p, 'hat', 'bow');
+    buyItem(p, 'neck', 'scarf');
+    expect(equip(p, 0, 'hat', 'bow')).toBe(true);
+    expect(equip(p, 3, 'neck', 'scarf')).toBe(true);
+    expect(p.looks[0]).toMatchObject({ hat: 'bow', neck: null });
+    expect(p.looks[3]).toMatchObject({ hat: null, neck: 'scarf' });
+    expect(equip(p, 0, 'hat', null)).toBe(true);
+    expect(p.looks[0].hat).toBeNull();
+    expect(equipAll(p, 'neck', 'scarf')).toBe(true);
+    expect(p.looks.every((l) => l.neck === 'scarf')).toBe(true);
+    expect(equipAll(p, 'face', 'monocle')).toBe(false);
+    // Everyone starts with the free hearts trail.
+    expect(p.looks.every((l) => l.trail === 'hearts')).toBe(true);
+  });
+
+  it('names a family only when it wears a tag, and keeps names tidy', () => {
+    const p = defaultProfile();
+    expect(setFamilyName(p, 1, 'Clover')).toBe(false);
+    p.owned.tags.push('paper');
+    equip(p, 1, 'tag', 'paper');
+    expect(setFamilyName(p, 1, `  The   Clover${String.fromCharCode(7)} Gang of Many Bunnies  `)).toBe(true);
+    expect(Array.from(p.looks[1].name).length).toBeLessThanOrEqual(NAME_MAX);
+    expect(p.looks[1].name.startsWith('The Clover')).toBe(true);
+    expect(cleanName('🐰🐰🐰🐰🐰🐰🐰🐰🐰🐰🐰🐰🐰🐰')).toBe('🐰'.repeat(NAME_MAX));
+    equip(p, 1, 'tag', null);
+    expect(p.looks[1].name).not.toBe(''); // kept for when the tag goes back on
+  });
+
+  it("carries an old save's one hat onto every family", () => {
+    const p = mergeProfile({ v: 1, acorns: 40, hat: 'straw', owned: { hats: ['straw'], themes: ['spring'], decor: ['pond'] } });
+    expect(p.looks.length).toBe(8);
+    expect(p.looks.every((l) => l.hat === 'straw' && l.trail === 'hearts' && l.name === '')).toBe(true);
+    expect(p.owned).toMatchObject({ hats: ['straw'], decor: ['pond'], neck: [], face: [], cart: [], tags: [], trails: ['hearts'] });
+    expect('hat' in p).toBe(false);
+    // A save that already has looks keeps them.
+    const again = mergeProfile(JSON.parse(JSON.stringify({ ...p, v: 1 })));
+    expect(again.looks).toEqual(p.looks);
   });
 
   it('merges old saves', () => {

@@ -13,7 +13,7 @@ import { HELPER_INFO, HELPER_KINDS, HELPER_PRICE, type HelperKind } from './game
 import { Game, type ActionResult } from './game/game';
 import { generateLevel, nextPlanMove } from './game/generator';
 import { isHardLevel, type Mechanic } from './game/level';
-import { applyWin, buyHelper, buyItem, ensureDaily, type WinReport } from './game/meta';
+import { applyWin, buyHelper, buyItem, ensureDaily, equipAll, type WinReport } from './game/meta';
 import type { Profile } from './game/profile';
 import { SPECIES } from './game/species';
 import { hapticTap, setHaptics } from './haptics';
@@ -165,7 +165,7 @@ export class App {
     $('#nav-album').innerHTML = `${icon('album')}<span>Families</span>`;
     $('#nav-notes').innerHTML = `${icon('envelope')}<span>Notes</span>${unseen ? `<span class="badge">${unseen}</span>` : ''}`;
 
-    this.home.set(p.theme, p.owned.decor, p.hat, p.stats.rescued);
+    this.home.set(p.theme, p.owned.decor, p.looks[0].hat, p.stats.rescued);
     document.body.style.background = themeLook(p.theme).dark ? '#1E2A3E' : '';
   }
 
@@ -203,7 +203,7 @@ export class App {
     this.p.game = this.game.toData();
     this.save();
     this.show('play');
-    this.view.setGame(this.game, this.p.theme, this.p.hat);
+    this.view.setGame(this.game, this.p.theme, this.p.looks[0].hat);
     // Tutorial levels keep room under the meadow for the coach's tip.
     this.view.setBottomInset(COACH[level] ? 78 : 0);
     $('#play').style.background = themeLook(this.p.theme).bgTop;
@@ -762,7 +762,7 @@ export class App {
     } else if (tab === 'hats') {
       const tiles = [{ id: null as string | null, name: 'No hat', price: 0 as number | null }, ...HATS].map((hat) => {
         const owned = hat.id === null || p.owned.hats.includes(hat.id);
-        const wearing = p.hat === hat.id;
+        const wearing = p.looks[0].hat === hat.id;
         const art = this.headArt(0, hat.id, 72);
         const sub = wearing ? 'Wearing' : owned ? 'Tap to wear' : hat.price === null ? 'From an achievement' : `${icon('acorn')}${hat.price}`;
         return h(
@@ -771,11 +771,13 @@ export class App {
             class: `tile${wearing ? ' is-on' : ''}`,
             onclick: () => {
               if (owned) {
-                p.hat = hat.id;
+                equipAll(p, 'hat', hat.id);
                 sfx.toggle(true);
                 refresh();
               } else if (hat.price !== null && hat.id) {
-                buyMsg(buyItem(p, 'hats', hat.id), hat.name);
+                const res = buyItem(p, 'hat', hat.id);
+                if (res === 'ok') equipAll(p, 'hat', hat.id);
+                buyMsg(res, hat.name);
                 refresh();
               }
             },
@@ -811,7 +813,7 @@ export class App {
                   $('#play').classList.toggle('is-dark', themeLook(t.id).dark);
                   refresh();
                 } else if (t.price !== null) {
-                  const res = buyItem(p, 'themes', t.id);
+                  const res = buyItem(p, 'theme', t.id);
                   buyMsg(res, t.name);
                   if (res === 'ok') this.view.refresh(t.id);
                   refresh();
@@ -997,7 +999,7 @@ export class App {
       const r = hgt * 0.27;
       g.save();
       g.translate(w * 0.36, hgt * 0.58);
-      paintHead(g, sp, r, { look: 1, hat: this.p.hat });
+      paintHead(g, sp, r, { look: 1, hat: this.p.looks[sp].hat });
       g.restore();
       g.save();
       g.translate(w * 0.74, hgt * 0.7);

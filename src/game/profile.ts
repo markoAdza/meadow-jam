@@ -1,6 +1,8 @@
+import type { OwnedKey } from './cosmetics';
 import type { DailyState, DayStreak } from './daily';
 import { HELPER_CAP, type HelperKind } from './economy';
 import type { GameData } from './game';
+import { SPECIES } from './species';
 
 export interface Settings {
   sound: boolean;
@@ -27,6 +29,20 @@ export interface Stats {
   helpersUsed: number;
 }
 
+/** What one family (species) wears. Item ids from cosmetics.ts; null = nothing. */
+export interface FamilyLook {
+  hat: string | null;
+  neck: string | null;
+  face: string | null;
+  cart: string | null;
+  tag: string | null;
+  /** Shown on its name tag. Kept even if the tag comes off. */
+  name: string;
+  trail: string | null;
+}
+
+export const emptyLook = (): FamilyLook => ({ hat: null, neck: null, face: null, cart: null, tag: null, name: '', trail: 'hearts' });
+
 export interface Profile {
   v: 1;
   /** The level she plays next. */
@@ -36,8 +52,11 @@ export interface Profile {
   stats: Stats;
   /** Achievement ids whose reward was collected. */
   collected: string[];
-  owned: { hats: string[]; themes: string[]; decor: string[] };
-  hat: string | null;
+  owned: Record<OwnedKey, string[]>;
+  /** One look per species index. */
+  looks: FamilyLook[];
+  /** Legacy: the one hat every family wore before looks. Only read when migrating. */
+  hat?: string | null;
   theme: string;
   notes: { unlocked: string[]; seen: string[] };
   daily: DailyState | null;
@@ -71,8 +90,8 @@ export function defaultProfile(): Profile {
       helpersUsed: 0,
     },
     collected: [],
-    owned: { hats: [], themes: ['spring'], decor: [] },
-    hat: null,
+    owned: { hats: [], neck: [], face: [], cart: [], tags: [], trails: ['hearts'], themes: ['spring'], decor: [] },
+    looks: SPECIES.map(emptyLook),
     theme: 'spring',
     notes: { unlocked: [], seen: [] },
     daily: null,
@@ -88,16 +107,26 @@ export function mergeProfile(raw: unknown): Profile {
   const base = defaultProfile();
   if (!raw || typeof raw !== 'object' || (raw as { v?: unknown }).v !== 1) return base;
   const p = raw as Partial<Profile>;
-  return {
+  const owned = { ...base.owned, ...p.owned };
+  for (const k of Object.keys(base.owned) as OwnedKey[]) if (!Array.isArray(owned[k])) owned[k] = [...base.owned[k]];
+  if (!owned.trails.includes('hearts')) owned.trails.unshift('hearts');
+  // Before looks, every family wore the one global hat: keep that look.
+  const legacyHat = typeof p.hat === 'string' ? p.hat : null;
+  const saved = Array.isArray(p.looks) ? p.looks : null;
+  const looks = SPECIES.map((_, i) => ({ ...emptyLook(), ...(saved ? saved[i] : { hat: legacyHat }) }));
+  const merged: Profile = {
     ...base,
     ...p,
     helpers: { ...base.helpers, ...p.helpers },
     stats: { ...base.stats, ...p.stats },
-    owned: { ...base.owned, ...p.owned },
+    owned,
+    looks,
     notes: { ...base.notes, ...p.notes },
     days: { ...base.days, ...p.days },
     settings: { ...base.settings, ...p.settings },
   };
+  delete merged.hat;
+  return merged;
 }
 
 export function addHelper(p: Profile, kind: HelperKind, n = 1): number {
