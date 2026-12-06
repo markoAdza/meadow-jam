@@ -14,7 +14,6 @@ function winLevel(level: number): Game {
   replayPlan(def); // sanity
   for (const pid of def.plan) {
     if (g.s.iced[pid]) g.tap(pid);
-    if (!g.canLeave(pid)) g.tap(pid);
     g.tap(pid);
   }
   expect(g.s.status).toBe('won');

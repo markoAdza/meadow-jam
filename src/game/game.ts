@@ -5,11 +5,12 @@
  *  - asleep: nothing happens (no tap is counted),
  *  - frozen: the tap cracks the ice,
  *  - way out clear: it leaves the meadow and parks in the first free waiting spot,
- *  - blocked: it bumps and turns around (same cells, so nobody else is affected).
+ *  - blocked: it bumps into whatever is in the way and stays put (the tap still counts).
+ * Parents only ever walk the way they face.
  * After every arrival the front baby hops into the oldest parked parent of its family
  * that still has room; a full family goes home and frees its spot. Repeats until it can't.
  */
-import { Occupancy, opposite, type Cell, type Dir, type ParentDef } from './grid';
+import { Occupancy, type Cell, type Dir, type ParentDef } from './grid';
 import type { Mechanic } from './level';
 import { MAX_SPOTS } from './level';
 import { comboAcorns } from './economy';
@@ -50,7 +51,6 @@ export type Status = 'play' | 'won' | 'stuck' | 'outOfTaps';
 
 /** Everything that changes during a level. Plain JSON, saved after every tap. */
 export interface GameState {
-  dirs: Dir[];
   inJam: boolean[];
   iced: boolean[];
   spots: (Parked | null)[];
@@ -69,10 +69,13 @@ export interface GameState {
   status: Status;
 }
 
+/** Bumped when the rules change, so saved in-progress levels from older rules start fresh. */
+const RULES_VERSION = 2;
+
 /** Changes whenever the generator would build level N differently. */
 export function levelSig(def: LevelDef): number {
   const parents = def.parents.map((p) => [p.species, p.x, p.y, p.axis, p.len, p.dir, p.sleep ?? 0, p.ice ? 1 : 0, p.hidden ? 1 : 0]);
-  return hashString(JSON.stringify([def.w, def.h, def.rocks, parents, def.queue, def.spots, def.tapLimit]));
+  return hashString(JSON.stringify([RULES_VERSION, def.w, def.h, def.rocks, parents, def.queue, def.spots, def.tapLimit]));
 }
 
 export interface GameData {
@@ -88,7 +91,8 @@ export interface GameData {
 
 export type GameEvent =
   | { kind: 'exit'; pid: number; dir: Dir; spot: number; lifted?: boolean }
-  | { kind: 'turn'; pid: number; dir: Dir; blocker: Cell & { steps: number } }
+  /** Blocked: `what` is the parent in the way, or -2 for a rock. */
+  | { kind: 'bump'; pid: number; dir: Dir; blocker: Cell & { what: number; steps: number } }
   | { kind: 'crack'; pid: number }
   | { kind: 'sleepy'; pid: number }
   | { kind: 'board'; pid: number; spot: number; q: number; species: number; load: number }
@@ -107,7 +111,6 @@ const NOTHING = (s: GameState): ActionResult => ({ events: [], status: s.status,
 
 export function initialState(def: LevelDef): GameState {
   return {
-    dirs: def.parents.map((p) => p.dir),
     inJam: def.parents.map(() => true),
     iced: def.parents.map((p) => !!p.ice),
     spots: Array.from({ length: def.spots }, () => null),
@@ -127,7 +130,6 @@ export function initialState(def: LevelDef): GameState {
 
 const clone = (s: GameState): GameState => ({
   ...s,
-  dirs: [...s.dirs],
   inJam: [...s.inJam],
   iced: [...s.iced],
   spots: s.spots.map((x) => (x ? { ...x } : null)),
@@ -196,7 +198,8 @@ export class Game {
   }
 
   canLeave(pid: number, occ = this.occupancy()): boolean {
-    return occ.pathClear(this.def.parents[pid], this.s.dirs[pid]);
+    const p = this.def.parents[pid];
+    return occ.pathClear(p, p.dir);
   }
 
   /** Hidden parents show their family once either way out is clear. */
@@ -245,14 +248,14 @@ export class Game {
 
     const occ = this.occupancy();
     const p = this.def.parents[pid];
-    const blocker = occ.firstBlocker(p, s.dirs[pid]);
+    const blocker = occ.firstBlocker(p, p.dir);
     if (blocker) {
+      // Pushed so Undo can give the tap back on hard levels.
       this.push();
-      s.dirs[pid] = opposite(s.dirs[pid]);
       s.taps++;
       s.bumps++;
       s.combo = 0;
-      return this.finish([{ kind: 'turn', pid, dir: s.dirs[pid], blocker }], 0);
+      return this.finish([{ kind: 'bump', pid, dir: p.dir, blocker }], 0);
     }
 
     const spot = this.freeSpot();
@@ -260,7 +263,7 @@ export class Game {
     this.push();
     s.taps++;
     const events: GameEvent[] = [];
-    this.park(pid, spot, events, s.dirs[pid], false);
+    this.park(pid, spot, events, p.dir, false);
     const departed = this.board(events);
     s.combo = departed > 0 ? s.combo + 1 : 0;
     s.maxCombo = Math.max(s.maxCombo, s.combo);
@@ -347,7 +350,7 @@ export class Game {
     this.helpersUsed++;
     s.iced[pid] = false;
     const events: GameEvent[] = [];
-    this.park(pid, spot, events, s.dirs[pid], true);
+    this.park(pid, spot, events, this.def.parents[pid].dir, true);
     const departed = this.board(events);
     return this.finish(events, departed);
   }

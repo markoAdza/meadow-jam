@@ -12,7 +12,6 @@ import { dateKey, goalText, visibleDayStreak, type DailyGoal } from './game/dail
 import { HELPER_INFO, HELPER_KINDS, HELPER_PRICE, type HelperKind } from './game/economy';
 import { Game, type ActionResult } from './game/game';
 import { generateLevel, nextPlanMove } from './game/generator';
-import { dirsOf } from './game/grid';
 import { isHardLevel, type Mechanic } from './game/level';
 import { applyWin, buyHelper, buyItem, ensureDaily, type WinReport } from './game/meta';
 import type { Profile } from './game/profile';
@@ -30,11 +29,11 @@ const INTRO: Record<Mechanic, { title: string; text: string } | null> = {
   tap: null,
   blocked: null,
   match: null,
-  turn: null,
+  facing: null,
   rocks: { title: 'Rocks', text: 'Rocks never move. Find a way around them.' },
   hard: {
     title: 'Hard level',
-    text: 'You only have so many taps. Bumps and turns use them too, so look before you tap. Hard levels pay double acorns.',
+    text: 'You only have so many taps. Bumping into someone uses one too, so look before you tap. Hard levels pay double acorns.',
   },
   hidden: { title: 'Shy parents', text: 'Some parents hide who they are. They show their family once their way out is clear.' },
   sleepy: { title: 'Sleepy parents', text: "A sleepy parent won't budge until enough families have gone home. The bubble shows how many." },
@@ -46,7 +45,7 @@ const COACH: Record<number, string> = {
   1: 'Tap a parent to send it out. Its babies hop into the cart.',
   2: "Blocked parents can't get out. Free their way first.",
   3: "Babies only ride with their own family. Check who's at the front of the line.",
-  4: 'Tap a blocked parent and it turns around. Try the one facing a wall.',
+  4: 'Parents only walk the way they face. A blocked one just bumps.',
 };
 
 const PRAISE = ['Everyone is home!', 'Lovely!', 'All tucked in!', 'Happy families!', 'Well herded!', 'Cozy and home!'];
@@ -266,7 +265,7 @@ export class App {
     if (first.kind === 'exit') {
       sfx.exit();
       hapticTap();
-    } else if (first.kind === 'turn') sfx.bump();
+    } else if (first.kind === 'bump') sfx.bump();
     else if (first.kind === 'crack') sfx.crack();
     else if (first.kind === 'sleepy') sfx.sleepy();
     this.view.play(r);
@@ -490,12 +489,10 @@ export class App {
     const g = this.game!;
     const occ = g.occupancy();
     const front = g.s.queue[g.s.qi];
-    const free = g.def.parents.filter((p) => g.s.inJam[p.id] && !g.asleep(p.id) && occ.pathClear(p, g.s.dirs[p.id]));
+    const free = g.def.parents.filter((p) => g.s.inJam[p.id] && !g.asleep(p.id) && occ.pathClear(p, p.dir));
     const match = free.find((p) => p.species === front);
     if (match) return match.id;
-    if (free.length) return free[0].id;
-    const any = g.def.parents.find((p) => g.s.inJam[p.id] && dirsOf(p.axis).some((d) => occ.pathClear(p, d)));
-    return any ? any.id : null;
+    return free.length ? free[0].id : null;
   }
 
   // ───────── sheets ─────────
@@ -975,7 +972,7 @@ export class App {
       { class: 'sheet-body' },
       h('h2', { class: 'sheet-title', text: 'How to play' }),
       h('p', { class: 'sheet-text', text: 'Tap a parent to send it out of the meadow. It waits on a spot until its babies hop into the cart, then the whole family walks home.' }),
-      h('p', { class: 'sheet-text', text: "A blocked parent bumps and turns around. Babies only ride with their own family, so send out the parents the line needs next. If every spot fills up, you're stuck." }),
+      h('p', { class: 'sheet-text', text: "Parents only walk the way they face, and a blocked one just bumps. Babies only ride with their own family, so send out the parents the line needs next. If every spot fills up, you're stuck." }),
       h('p', { class: 'sheet-text', text: 'Hard levels give you a set number of taps. Send families home in a row for bonus acorns.' }),
       h('div', { class: 'sheet-actions' }, h('button', { class: 'btn btn-primary btn-block', text: 'Got it', onclick: () => void this.sheets.close() })),
     );

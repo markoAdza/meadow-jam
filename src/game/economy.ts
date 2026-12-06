@@ -26,7 +26,8 @@ export interface WinSummary {
 }
 
 export function levelReward(def: LevelDef, comboEarned: number, tapsLeft: number | null): WinSummary {
-  const base = 10 + Math.floor(def.level / 5);
+  // Levels get properly hard, so they pay a bit more as they climb.
+  const base = 12 + Math.floor(def.level / 4);
   const hard = def.hard ? base : 0;
   const spare = def.hard && tapsLeft ? tapsLeft * 3 : 0;
   return { base, combo: comboEarned, hard, spare, total: base + comboEarned + hard + spare };

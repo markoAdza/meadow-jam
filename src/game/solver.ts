@@ -4,7 +4,6 @@
  * Used by the tests; not shipped in the game's hot path.
  */
 import { Game, type LevelDef } from './game';
-import { dirsOf } from './grid';
 
 export interface SolveResult {
   solved: boolean;
@@ -45,22 +44,16 @@ export function solve(def: LevelDef, opts: { maxNodes?: number; limit?: number |
     const moves: { pid: number; cost: number; score: number }[] = [];
     for (const p of def.parents) {
       if (!g.s.inJam[p.id] || g.asleep(p.id)) continue;
-      const [a, b] = dirsOf(p.axis);
-      const facing = g.s.dirs[p.id];
-      const other = facing === a ? b : a;
-      const ice = g.s.iced[p.id] ? 1 : 0;
-      let cost = 0;
-      if (occ.pathClear(p, facing)) cost = 1 + ice;
-      else if (occ.pathClear(p, other)) cost = 2 + ice;
-      else continue;
+      // Parents only walk the way they face.
+      if (!occ.pathClear(p, p.dir)) continue;
+      const cost = 1 + (g.s.iced[p.id] ? 1 : 0);
       moves.push({ pid: p.id, cost, score: (front.has(p.species) ? 10 : 0) - cost });
     }
     moves.sort((x, y) => y.score - x.score);
     for (const m of moves) {
       const child = new Game(free, { ...g.toData(), history: [] });
-      // Tap through ice and a possible turn, then out.
+      // Tap through ice, then out.
       if (child.s.iced[m.pid]) child.tap(m.pid);
-      if (!child.canLeave(m.pid)) child.tap(m.pid);
       child.tap(m.pid);
       order.push(m.pid);
       dfs(child, order);

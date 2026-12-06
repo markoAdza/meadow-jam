@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { naivePlay, structure } from '../src/game/difficulty';
 import { generateLevel, replayPlan } from '../src/game/generator';
 import { Occupancy, cellsOf } from '../src/game/grid';
 import { MECHANIC_START, SPOTS, isHardLevel, paramsFor } from '../src/game/level';
@@ -16,7 +17,7 @@ describe('generator', () => {
     }
   });
 
-  it('builds valid meadows: no overlaps, everything inside, babies match carts', () => {
+  it('builds valid meadows: no overlaps, everything inside, babies match carts', { timeout: 60_000 }, () => {
     for (const L of LEVELS) {
       const d = generateLevel(L);
       const occ = new Occupancy(d.w, d.h);
@@ -40,7 +41,7 @@ describe('generator', () => {
     }
   });
 
-  it("every level's own plan wins under the real rules, within the tap budget", () => {
+  it("every level's own plan wins under the real rules, within the tap budget", { timeout: 60_000 }, () => {
     for (const L of LEVELS) {
       const d = generateLevel(L);
       const taps = replayPlan(d);
@@ -51,7 +52,7 @@ describe('generator', () => {
     }
   });
 
-  it('an independent search also wins (and fits the tap budget on hard levels)', () => {
+  it('an independent search also wins (and fits the tap budget on hard levels)', { timeout: 60_000 }, () => {
     const sample = [...LEVELS.slice(0, 40), ...LEVELS.filter((l) => l > 40 && l % 9 === 0)];
     for (const L of sample) {
       const r = solve(generateLevel(L));
@@ -65,6 +66,10 @@ describe('generator', () => {
     }
   });
 
+  it('every parent can eventually walk out the way it faces', { timeout: 60_000 }, () => {
+    for (const L of LEVELS) expect(structure(generateLevel(L)).depth, `L${L}`).toBeGreaterThanOrEqual(0);
+  });
+
   it('starts gently', () => {
     const one = generateLevel(1);
     const occ = new Occupancy(one.w, one.h);
@@ -73,5 +78,46 @@ describe('generator', () => {
     expect(one.parents.every((p) => occ.pathClear(p, p.dir))).toBe(true);
     expect(one.species.length).toBe(2);
     expect(paramsFor(1).window).toBe(1);
+  });
+});
+
+/** Share of naive playthroughs that lose over a band of levels. Seeds differ from the generator's own. */
+function naiveFail(from: number, to: number, seeds = 8): number {
+  let fails = 0;
+  let runs = 0;
+  for (let L = from; L <= to; L++) {
+    const d = generateLevel(L);
+    for (let k = 0; k < seeds; k++) {
+      runs++;
+      if (!naivePlay(d, k * 977 + L + 13)) fails++;
+    }
+  }
+  return fails / runs;
+}
+
+const avg = (from: number, to: number, f: (L: number) => number) => {
+  let sum = 0;
+  for (let L = from; L <= to; L++) sum += f(L);
+  return sum / (to - from + 1);
+};
+
+describe('difficulty curve', () => {
+  // Measured on 2026-12-06: naive fail 0% (1–8), ~28% (26–40), ~45% (41–100).
+  it('a player who does not plan ahead wins early levels but loses often later', { timeout: 60_000 }, () => {
+    expect(naiveFail(1, 8)).toBeLessThanOrEqual(0.05);
+    expect(naiveFail(26, 40)).toBeGreaterThanOrEqual(0.18);
+    const late = naiveFail(41, 100);
+    expect(late).toBeGreaterThanOrEqual(0.3);
+    // Still fair: plenty of naive runs win.
+    expect(late).toBeLessThanOrEqual(0.7);
+  });
+
+  it('meadows get deeper and hold more decoys as levels climb', { timeout: 60_000 }, () => {
+    const decoys = (L: number) => structure(generateLevel(L)).decoys;
+    const depth = (L: number) => structure(generateLevel(L)).depth;
+    expect(avg(16, 40, decoys)).toBeGreaterThan(avg(8, 15, decoys));
+    expect(avg(41, 80, decoys)).toBeGreaterThan(avg(16, 40, decoys));
+    expect(avg(16, 40, depth)).toBeGreaterThan(avg(5, 15, depth));
+    expect(avg(41, 80, depth)).toBeGreaterThan(avg(5, 15, depth));
   });
 });

@@ -179,7 +179,7 @@ export class BoardView {
     this.vfront = g.s.qi;
     this.shown = g.s.queue.map((_, q) => q - g.s.qi);
     this.spotFreeAt = g.s.spots.map(() => 0);
-    this.pv = g.def.parents.map((p) => this.freshVis(p, g.s.dirs[p.id]));
+    this.pv = g.def.parents.map((p) => this.freshVis(p, p.dir));
     g.s.spots.forEach((x, i) => {
       if (!x) return;
       const v = this.pv[x.pid];
@@ -200,12 +200,9 @@ export class BoardView {
     for (const e of r.events) {
       const v = this.pv[e.pid];
       switch (e.kind) {
-        case 'turn': {
-          v.turnFrom = v.dir;
-          v.dir = e.dir;
+        case 'bump': {
           v.bumpAt = t;
           v.bumpDist = Math.min(0.34, 0.12 + e.blocker.steps * 0.5);
-          v.turnAt = t + 0.18;
           break;
         }
         case 'crack':

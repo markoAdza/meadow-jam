@@ -57,13 +57,25 @@ describe('rules', () => {
       [1, 1, 0, 0],
     );
 
-  it('a blocked parent bumps and turns around, costing a tap', () => {
+  it('a blocked parent bumps, keeps facing the same way and costs a tap', () => {
     const g = new Game(blockedDuck());
     const r = g.tap(0);
-    expect(r.events[0]).toMatchObject({ kind: 'turn', pid: 0, dir: 3 });
+    expect(r.events[0]).toMatchObject({ kind: 'bump', pid: 0, dir: 1, blocker: { x: 3, y: 2, what: 1, steps: 1 } });
     expect(g.s.inJam[0]).toBe(true);
     expect(g.s.taps).toBe(1);
     expect(g.s.bumps).toBe(1);
+    expect(g.s.combo).toBe(0);
+    // Still blocked: tapping again just bumps again.
+    expect(g.tap(0).events[0].kind).toBe('bump');
+    expect(g.canLeave(0)).toBe(false);
+    // Undo gives the tap back.
+    expect(g.undo()).toBe(true);
+    expect(g.s.taps).toBe(1);
+  });
+
+  it('a rock in the way counts as a bump too', () => {
+    const g = new Game(level([{ species: 0, x: 0, y: 0, axis: 'h', len: 2, dir: 1 }], [0, 0], { rocks: [{ x: 4, y: 0 }] }));
+    expect(g.tap(0).events[0]).toMatchObject({ kind: 'bump', blocker: { what: -2 } });
   });
 
   it('a parent with a clear way parks and its babies hop in, then the family goes home', () => {
@@ -142,7 +154,7 @@ describe('rules', () => {
 
   it('runs out of taps on hard levels', () => {
     const g = new Game({ ...blockedDuck(), tapLimit: 2 });
-    g.tap(0); // bump + turn
+    g.tap(0); // bump
     expect(g.tap(0).status).toBe('outOfTaps');
     expect(g.tapsLeft).toBe(0);
     g.undo();

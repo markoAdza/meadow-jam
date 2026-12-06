@@ -3,15 +3,20 @@
  *
  * 1. Scatter rocks and parents (with carts) over the meadow.
  * 2. Peel: repeatedly take out everyone who has a clear way out. Anyone stuck in a loop is dropped,
- *    so the meadow can always be emptied. A random peel order becomes the plan.
- * 3. Face each parent toward its clear side at its turn in the plan; on some levels a few face the
- *    blocked side so they must be turned around.
+ *    so the meadow can always be emptied. The peel order becomes the plan. Parents that are free
+ *    at the start are mostly saved for later in the plan, so they become decoys.
+ * 3. Face each parent toward a side that is clear at its turn in the plan. When both sides work,
+ *    later levels prefer the side that is blocked at the start, so she has to dig.
+ *    Parents never turn around, so this facing is for good.
  * 4. Write the baby line by playing the plan forward with at most `window` families waiting at once.
  *    Following the plan never needs more than `window` spots, so every level can be won.
  * 5. Replay the plan through the real rules as a final check, and count its taps.
+ * 6. Build several such drafts and keep the one a "naive player" (difficulty.ts) fails closest to
+ *    as often as the level's target. That target climbs with the level, so the curve is measured.
  */
+import { countDecoys, fixedPeel, naivePlay } from './difficulty';
 import { Game, type LevelDef } from './game';
-import { Occupancy, dirsOf, opposite, type Cell, type Dir, type ParentDef } from './grid';
+import { Occupancy, dirsOf, type Cell, type Dir, type ParentDef } from './grid';
 import { SPOTS, mechanicsIntroducedAt, paramsFor, type LevelParams, type Mechanic } from './level';
 import { Rng, hashString } from './rng';
 import { speciesIntroducedAt, unlockedSpecies } from './species';
@@ -30,21 +35,38 @@ export function generateLevel(level: number): LevelDef {
   const params = paramsFor(level);
   const rng = new Rng(hashString(`meadow-jam:${params.level}`));
   const speciesSet = pickSpecies(params, rng);
-  let best: Draft | null = null;
-  for (let attempt = 0; attempt < 80; attempt++) {
+  const target = params.targetFail;
+  // Among valid drafts, keep the one whose "naive player" fail rate is closest to this level's target.
+  let pick: { def: LevelDef; miss: number } | null = null;
+  let fallback: Draft | null = null;
+  let valid = 0;
+  for (let attempt = 0; attempt < 100; attempt++) {
     const d = tryBuild(params, rng, speciesSet);
     if (!d) continue;
-    if (d.ok) {
-      best = d;
-      break;
+    if (!d.ok) {
+      if (!fallback || d.score > fallback.score) fallback = d;
+      continue;
     }
-    if (!best || d.score > best.score) best = d;
+    valid++;
+    const miss = target <= 0 ? 0 : Math.abs(naiveFailRate(d.def) - target);
+    if (!pick || miss < pick.miss) pick = { def: d.def, miss };
+    if (pick.miss < 0.09 || valid >= 10) break;
   }
-  if (!best) throw new Error(`Could not build level ${level}`);
-  if (cache.size > 64) cache.clear();
-  cache.set(level, best.def);
-  return best.def;
+  const def = pick?.def ?? fallback?.def;
+  if (!def) throw new Error(`Could not build level ${level}`);
+  if (cache.size > 320) cache.clear();
+  cache.set(level, def);
+  return def;
 }
+
+/** Share of a few seeded naive playthroughs that lose. Deterministic per level. */
+export function naiveFailRate(def: LevelDef, runs = NAIVE_RUNS): number {
+  let fails = 0;
+  for (let k = 0; k < runs; k++) if (!naivePlay(def, def.level * 7919 + k * 104729)) fails++;
+  return fails / runs;
+}
+
+const NAIVE_RUNS = 10;
 
 function pickSpecies(p: LevelParams, rng: Rng): number[] {
   const fresh = speciesIntroducedAt(p.level);
@@ -96,10 +118,9 @@ function tryBuild(p: LevelParams, rng: Rng, speciesSet: number[]): Draft | null 
   }
   if (raws.length < 3) return null;
 
-  // Peel by rounds to measure depth, dropping anyone caught in a deadlock.
+  // Peel by rounds (either way out counts), dropping anyone caught in a deadlock.
   const live = new Set(raws.map((r) => r.id));
   const work = cloneOcc(occ);
-  let depth = 0;
   while (live.size > 0) {
     const round = [...live].filter((id) => dirsOf(raws[id].axis).some((d) => work.pathClear(raws[id], d)));
     if (round.length === 0) {
@@ -114,9 +135,7 @@ function tryBuild(p: LevelParams, rng: Rng, speciesSet: number[]): Draft | null 
       live.delete(id);
       work.place(raws[id], -1);
     }
-    depth++;
   }
-  const maxDepth = depth - 1;
   // Re-index the survivors.
   raws = raws.filter((r) => r.len > 0).map((r, i) => ({ ...r, id: i }));
   const n = raws.length;
@@ -124,26 +143,35 @@ function tryBuild(p: LevelParams, rng: Rng, speciesSet: number[]): Draft | null 
   for (const r of rocks) layout.set(r.x, r.y, -2);
   for (const r of raws) layout.place(r, r.id);
 
-  // Random peel order = the plan. Record the clear sides at each parent's turn.
+  // Which sides are clear before anyone moves.
+  const clearAtStart: Dir[][] = raws.map((r) => dirsOf(r.axis).filter((d) => layout.pathClear(r, d)));
+  const freeAtStart = new Set(raws.filter((r) => clearAtStart[r.id].length > 0).map((r) => r.id));
+
+  // Peel order = the plan. Parents free at the start mostly wait, so they come late in the line.
   const order: number[] = [];
   const clearAtTurn: Dir[][] = [];
   const left = new Set(raws.map((r) => r.id));
   const peel = cloneOcc(layout);
+  const holdBack = p.decoys > 0 ? 0.12 : 1;
   while (left.size > 0) {
     const avail = [...left].filter((id) => dirsOf(raws[id].axis).some((d) => peel.pathClear(raws[id], d)));
     if (avail.length === 0) return null; // can't happen after the deadlock pass
-    const id = rng.pick(avail);
+    const id = rng.weighted(avail, (x) => (order.length >= 2 && freeAtStart.has(x) ? holdBack : 1));
     clearAtTurn[id] = dirsOf(raws[id].axis).filter((d) => peel.pathClear(raws[id], d));
     order.push(id);
     left.delete(id);
     peel.place(raws[id], -1);
   }
 
-  // Facings.
-  for (const r of raws) r.dir = rng.pick(clearAtTurn[r.id]);
-  const turnable = raws.filter((r) => clearAtTurn[r.id].length === 1);
-  const turned = rng.shuffle([...turnable]).slice(0, p.turns);
-  for (const r of turned) r.dir = opposite(clearAtTurn[r.id][0]);
+  // Facings, for good. Both sides open at its turn → maybe face the one that's blocked right now.
+  for (const r of raws) {
+    const opts = clearAtTurn[r.id];
+    const blockedNow = opts.filter((d) => !clearAtStart[r.id].includes(d));
+    r.dir = opts.length === 2 && blockedNow.length === 1 && rng.next() < p.dig ? blockedNow[0] : rng.pick(opts);
+  }
+  const placed = raws.map((r) => ({ ...r, dir: r.dir! }));
+  const fixed = fixedPeel(p.w, p.h, rocks, placed);
+  if (fixed.depth < 0) return null; // can't happen: the plan empties the meadow
 
   // Families: every chosen species at least once, the newest one at least twice.
   const species: number[] = [];
@@ -151,18 +179,32 @@ function tryBuild(p: LevelParams, rng: Rng, speciesSet: number[]): Draft | null 
   if (speciesIntroducedAt(p.level).length && n > speciesSet.length) species[speciesSet.length] = speciesSet[0];
   rng.shuffle(species);
 
-  const parents: ParentDef[] = raws.map((r) => ({
+  const window = Math.max(1, Math.min(SPOTS - 1, p.window));
+  // Decoys only trick her if their family isn't needed early by someone else: swap families so it isn't.
+  if (p.decoys > 0) {
+    const planIdx: number[] = [];
+    order.forEach((id, i) => (planIdx[id] = i));
+    const late = (id: number) => planIdx[id] > window;
+    const early = new Set(order.slice(0, window + 1).map((id) => species[id]));
+    for (const c of order.filter((id) => fixed.free.has(id) && late(id))) {
+      if (!early.has(species[c])) continue;
+      const swap = order.find((x) => late(x) && !fixed.free.has(x) && !early.has(species[x]));
+      if (swap === undefined) break;
+      [species[c], species[swap]] = [species[swap], species[c]];
+    }
+  }
+
+  const parents: ParentDef[] = placed.map((r) => ({
     id: r.id,
     species: species[r.id],
     x: r.x,
     y: r.y,
     axis: r.axis,
     len: r.len,
-    dir: r.dir!,
+    dir: r.dir,
   }));
 
   // Baby line from the plan.
-  const window = Math.max(1, Math.min(SPOTS - 1, p.window));
   const queue: number[] = [];
   const departuresBefore: number[] = [];
   {
@@ -171,14 +213,15 @@ function tryBuild(p: LevelParams, rng: Rng, speciesSet: number[]): Draft | null 
     let next = 0;
     let seq = 0;
     let departures = 0;
+    // Early levels serve the oldest family more often, so the line reads in order.
+    const oldest = p.level < 20 ? 0.45 : 0.32;
     while (next < n || open.length > 0) {
       while (open.length < window && next < n) {
         const pid = order[next++];
         departuresBefore[pid] = departures;
         open.push({ pid, sp: parents[pid].species, cap: parents[pid].len, load: 0, seq: seq++ });
       }
-      // Easy levels serve the oldest family more often, so the line reads in order.
-      const pickFrom = open[rng.next() < 0.45 ? 0 : rng.int(open.length)];
+      const pickFrom = open[rng.next() < oldest ? 0 : rng.int(open.length)];
       const sp = pickFrom.sp;
       const target = open.filter((o) => o.sp === sp && o.load < o.cap).sort((a, b) => a.seq - b.seq)[0];
       target.load++;
@@ -228,11 +271,14 @@ function tryBuild(p: LevelParams, rng: Rng, speciesSet: number[]): Draft | null 
   def.par = par;
   def.tapLimit = p.hard ? par + p.slack : null;
 
+  const decoys = countDecoys(fixed.free, parents, queue);
+  // A parent facing a wall while its back is clear: the facing lesson.
+  const facesWall = parents.some((x) => !fixed.free.has(x.id) && clearAtStart[x.id].length > 0);
   const present: Record<Mechanic, boolean> = {
     tap: true,
-    blocked: maxDepth >= 1,
+    blocked: fixed.depth >= 1,
     match: true,
-    turn: turned.length > 0,
+    facing: facesWall,
     rocks: rocks.length > 0,
     hard: p.hard,
     hidden: hidden.length > 0,
@@ -243,12 +289,13 @@ function tryBuild(p: LevelParams, rng: Rng, speciesSet: number[]): Draft | null 
   def.intro = mechanicsIntroducedAt(p.level).filter((m) => present[m]);
 
   const wantIntro = mechanicsIntroducedAt(p.level).every((m) => present[m]);
-  const depthOk = maxDepth >= p.minDepth && maxDepth <= p.maxDepth;
+  const depthOk = fixed.depth >= p.minDepth && fixed.depth <= p.maxDepth;
+  const depthMiss = fixed.depth < p.minDepth ? p.minDepth - fixed.depth : Math.max(0, fixed.depth - p.maxDepth);
   const countOk = n >= Math.max(3, p.parents - 1);
-  const turnsOk = turned.length >= Math.min(p.turns, 1);
+  const decoysOk = decoys >= p.decoys;
   const score =
-    (depthOk ? 4 : -Math.abs(maxDepth - p.maxDepth)) + (wantIntro ? 4 : 0) + (turnsOk ? 2 : 0) - Math.abs(n - p.parents) * 0.6;
-  return { def, score, ok: depthOk && countOk && turnsOk && wantIntro };
+    (depthOk ? 4 : -depthMiss) + (wantIntro ? 4 : 0) + (decoysOk ? 2 : -(p.decoys - decoys)) - Math.abs(n - p.parents) * 0.6;
+  return { def, score, ok: depthOk && countOk && decoysOk && wantIntro };
 }
 
 function cloneOcc(o: Occupancy): Occupancy {
@@ -258,7 +305,7 @@ function cloneOcc(o: Occupancy): Occupancy {
 }
 
 /**
- * Plays the plan with the real rules: crack ice, turn if facing the wrong way, then leave.
+ * Plays the plan with the real rules: crack ice, then leave.
  * Returns the taps used, or null if the plan doesn't win.
  */
 export function replayPlan(def: LevelDef, onStep?: (game: Game, pid: number) => void): number | null {
@@ -268,7 +315,6 @@ export function replayPlan(def: LevelDef, onStep?: (game: Game, pid: number) => 
     if (g.asleep(pid)) return null;
     onStep?.(g, pid);
     if (g.s.iced[pid]) g.tap(pid);
-    if (!g.canLeave(pid)) g.tap(pid);
     if (!g.canLeave(pid)) return null;
     g.tap(pid);
   }
