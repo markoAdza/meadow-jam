@@ -2,6 +2,8 @@
 export interface Species {
   id: string;
   name: string;
+  /** "Foxes", "Mice": the family as a group. */
+  plural: string;
   baby: string;
   babies: string;
   /** First level this family can appear in. */
@@ -9,14 +11,14 @@ export interface Species {
 }
 
 export const SPECIES: readonly Species[] = [
-  { id: 'duck', name: 'Duck', baby: 'duckling', babies: 'ducklings', unlock: 1 },
-  { id: 'bunny', name: 'Bunny', baby: 'bunny kit', babies: 'bunny kits', unlock: 1 },
-  { id: 'cat', name: 'Cat', baby: 'kitten', babies: 'kittens', unlock: 3 },
-  { id: 'fox', name: 'Fox', baby: 'fox kit', babies: 'fox kits', unlock: 6 },
-  { id: 'frog', name: 'Frog', baby: 'froglet', babies: 'froglets', unlock: 10 },
-  { id: 'bear', name: 'Bear', baby: 'cub', babies: 'cubs', unlock: 16 },
-  { id: 'hedgehog', name: 'Hedgehog', baby: 'hoglet', babies: 'hoglets', unlock: 24 },
-  { id: 'mouse', name: 'Mouse', baby: 'mouse pup', babies: 'mouse pups', unlock: 34 },
+  { id: 'duck', name: 'Duck', plural: 'Ducks', baby: 'duckling', babies: 'ducklings', unlock: 1 },
+  { id: 'bunny', name: 'Bunny', plural: 'Bunnies', baby: 'bunny kit', babies: 'bunny kits', unlock: 1 },
+  { id: 'cat', name: 'Cat', plural: 'Cats', baby: 'kitten', babies: 'kittens', unlock: 3 },
+  { id: 'fox', name: 'Fox', plural: 'Foxes', baby: 'fox kit', babies: 'fox kits', unlock: 6 },
+  { id: 'frog', name: 'Frog', plural: 'Frogs', baby: 'froglet', babies: 'froglets', unlock: 10 },
+  { id: 'bear', name: 'Bear', plural: 'Bears', baby: 'cub', babies: 'cubs', unlock: 16 },
+  { id: 'hedgehog', name: 'Hedgehog', plural: 'Hedgehogs', baby: 'hoglet', babies: 'hoglets', unlock: 24 },
+  { id: 'mouse', name: 'Mouse', plural: 'Mice', baby: 'mouse pup', babies: 'mouse pups', unlock: 34 },
 ];
 
 /** Species indices that exist by `level`. */

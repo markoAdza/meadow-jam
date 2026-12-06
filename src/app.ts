@@ -5,24 +5,25 @@
 import { music } from './audio/music';
 import { sfx } from './audio/sfx';
 import { GREETINGS, HER_NAME, NOTES } from './config/personal';
-import { themeLook } from './config/theme';
+import { INK, SPECIES_LOOK, themeLook } from './config/theme';
 import { ACHIEVEMENTS, CATEGORY_LABEL, collect, isComplete, metricValue, ready, rewardText, type Category } from './game/achievements';
-import { DECOR, HATS, THEMES } from './game/cosmetics';
+import { DECOR, NAME_IDEAS, SHELVES, SLOTS, THEMES, type Item, type Slot } from './game/cosmetics';
 import { dateKey, goalText, visibleDayStreak, type DailyGoal } from './game/daily';
 import { HELPER_INFO, HELPER_KINDS, HELPER_PRICE, type HelperKind } from './game/economy';
 import { Game, type ActionResult } from './game/game';
 import { generateLevel, nextPlanMove } from './game/generator';
 import { isHardLevel, type Mechanic } from './game/level';
-import { applyWin, buyHelper, buyItem, ensureDaily, equipAll, type WinReport } from './game/meta';
-import type { Profile } from './game/profile';
+import { NAME_MAX, applyWin, buyHelper, buyItem, ensureDaily, equip, equipAll, owns, setFamilyName, type WinReport } from './game/meta';
+import type { FamilyLook, Profile } from './game/profile';
 import { SPECIES } from './game/species';
 import { hapticTap, setHaptics } from './haptics';
 import { HomeView, paintDecor } from './render/home';
-import { paintHead } from './render/sprites';
+import { paintCartPattern, paintNameTag, paintTagCharm, paintTrailBit } from './render/outfits';
+import { drawCritter, paintHead } from './render/sprites';
 import { BoardView } from './render/view';
 import { loadProfile, requestPersistence, saveProfile } from './storage';
 import { confetti } from './ui/confetti';
-import { $, HELPER_ICON, fmt, h, icon } from './ui/dom';
+import { $, HELPER_ICON, bump, fmt, h, icon } from './ui/dom';
 import { Sheets, Toasts } from './ui/sheets';
 
 const INTRO: Record<Mechanic, { title: string; text: string } | null> = {
@@ -48,6 +49,11 @@ const COACH: Record<number, string> = {
   4: 'Parents only walk the way they face. A blocked one just bumps.',
 };
 
+type ShopTab = 'helpers' | 'dress' | 'themes' | 'decor';
+
+const SLOT_LABEL: Record<Slot, string> = { hat: 'Hats', neck: 'Neckwear', face: 'Faces', cart: 'Carts', tag: 'Name tag', trail: 'Trails' };
+const NONE_LABEL: Record<Slot, string> = { hat: 'No hat', neck: 'Nothing', face: 'Nothing', cart: 'Plain', tag: 'No tag', trail: 'No trail' };
+
 const PRAISE = ['Everyone is home!', 'Lovely!', 'All tucked in!', 'Happy families!', 'Well herded!', 'Cozy and home!'];
 
 export class App {
@@ -61,6 +67,9 @@ export class App {
   private ending = false;
   private coachTaps = 0;
   private screen: 'home' | 'play' = 'home';
+  /** Which family and slot the dress-up tab shows. */
+  private dressSp = 0;
+  private dressSlot: Slot = 'hat';
 
   constructor() {
     this.view = new BoardView($<HTMLCanvasElement>('#board'), {
@@ -236,7 +245,7 @@ export class App {
           'div',
           { class: 'sheet-body' },
           this.familyArt(sp, 150, 96),
-          h('h2', { class: 'sheet-title', text: `New family: ${s.name.toLowerCase()}s` }),
+          h('h2', { class: 'sheet-title', text: `New family: ${s.plural.toLowerCase()}` }),
           h('p', { class: 'sheet-text', text: `Say hello to the ${s.babies}! They ride with their own family, like everyone else.` }),
         ),
       );
@@ -364,7 +373,7 @@ export class App {
       b.disabled = !can;
       b.classList.toggle('is-armed', k === 'lift' && this.liftArmed);
       const count = n > 0 ? `<span class="count">${n}</span>` : `<span class="count is-buy">${icon('acorn')}${HELPER_PRICE[k]}</span>`;
-      b.innerHTML = `${icon(HELPER_ICON[k])}<span>${HELPER_INFO[k].name}</span>${count}`;
+      b.innerHTML = `<span class="helper-disc">${icon(HELPER_ICON[k])}</span><span class="helper-label">${HELPER_INFO[k].name}</span>${count}`;
       b.setAttribute('aria-label', `${HELPER_INFO[k].name}, ${n > 0 ? `${n} left` : `${HELPER_PRICE[k]} acorns`}`);
     }
   }
@@ -439,6 +448,7 @@ export class App {
         this.armLift(false);
         this.view.play(r);
         this.afterMove(r);
+        this.popHelper(k);
         return;
       }
     }
@@ -446,8 +456,15 @@ export class App {
     this.save();
     this.renderHud();
     this.renderHelpers();
+    this.popHelper(k);
     this.updateCoach();
     if (g.s.status !== 'play') this.afterAction();
+  }
+
+  /** The helper's icon gives a little pop when used. */
+  private popHelper(k: HelperKind): void {
+    const disc = document.querySelector<HTMLElement>(`[data-helper="${k}"] .helper-disc`);
+    if (disc) bump(disc, 1.16);
   }
 
   private armLift(on: boolean): void {
@@ -711,19 +728,19 @@ export class App {
   }
 
   // Shop.
-  private openShop(tab: 'helpers' | 'hats' | 'themes' | 'decor', focus?: string): void {
+  private openShop(tab: ShopTab, focus?: string, top = true): void {
     const p = this.p;
-    const tabNames = { helpers: 'Helpers', hats: 'Hats', themes: 'Meadows', decor: 'Home' };
+    const tabNames: Record<ShopTab, string> = { helpers: 'Helpers', dress: 'Dress up', themes: 'Meadows', decor: 'Home' };
     const tabs = h(
       'div',
       { class: 'tabs', role: 'tablist' },
-      ...(Object.keys(tabNames) as (keyof typeof tabNames)[]).map((t) =>
+      ...(Object.keys(tabNames) as ShopTab[]).map((t) =>
         h('button', { class: `tab${t === tab ? ' is-active' : ''}`, role: 'tab', 'aria-selected': t === tab ? 'true' : 'false', text: tabNames[t], onclick: () => this.openShop(t) }),
       ),
     );
     const refresh = () => {
       this.save();
-      this.openShop(tab, focus);
+      this.openShop(tab, focus, false);
       this.renderHome();
       if (this.game && this.screen === 'play') {
         this.renderHelpers();
@@ -746,7 +763,7 @@ export class App {
           h(
             'div',
             { class: 'helper-row' },
-            h('span', { class: 'glyph', html: icon(HELPER_ICON[k]) }),
+            h('span', { class: 'glyph', 'data-helper': k, html: icon(HELPER_ICON[k]) }),
             h('div', {}, h('div', { class: 'row-title', text: `${HELPER_INFO[k].name} (${p.helpers[k]})` }), h('div', { class: 'row-text', text: HELPER_INFO[k].text })),
             h('button', {
               class: 'btn btn-small btn-primary',
@@ -760,37 +777,8 @@ export class App {
           ),
         ),
       );
-    } else if (tab === 'hats') {
-      const tiles = [{ id: null as string | null, name: 'No hat', price: 0 as number | null }, ...HATS].map((hat) => {
-        const owned = hat.id === null || p.owned.hats.includes(hat.id);
-        const wearing = p.looks[0].hat === hat.id;
-        const art = this.headArt(0, hat.id, 72);
-        const sub = wearing ? 'Wearing' : owned ? 'Tap to wear' : hat.price === null ? 'From an achievement' : `${icon('acorn')}${hat.price}`;
-        return h(
-          'button',
-          {
-            class: `tile${wearing ? ' is-on' : ''}`,
-            onclick: () => {
-              if (owned) {
-                equipAll(p, 'hat', hat.id);
-                sfx.toggle(true);
-                this.view.refresh(undefined, p.looks);
-                refresh();
-              } else if (hat.price !== null && hat.id) {
-                const res = buyItem(p, 'hat', hat.id);
-                if (res === 'ok') equipAll(p, 'hat', hat.id);
-                if (res === 'ok') this.view.refresh(undefined, p.looks);
-                buyMsg(res, hat.name);
-                refresh();
-              }
-            },
-          },
-          art,
-          h('span', { class: 'tile-name', text: hat.name }),
-          h('span', { class: 'tile-sub', html: sub }),
-        );
-      });
-      content = h('div', { class: 'grid' }, ...tiles);
+    } else if (tab === 'dress') {
+      content = this.dressUp(refresh, buyMsg);
     } else if (tab === 'themes') {
       content = h(
         'div',
@@ -800,7 +788,7 @@ export class App {
           const on = p.theme === t.id;
           const L = themeLook(t.id);
           const swatch = h('span', {
-            style: `display:block;width:100%;height:54px;border-radius:12px;border:2px solid var(--ink);background:linear-gradient(180deg, ${L.bgTop} 0 45%, ${L.ground} 45% 100%)`,
+            style: `display:block;width:100%;height:54px;border-radius:12px;border:2px solid var(--ink);background:linear-gradient(180deg, ${L.sky} 0 22%, ${L.bgTop} 22% 45%, ${L.ground} 45% 100%)`,
           });
           const sub = on ? 'In use' : owned ? 'Tap to use' : t.price === null ? 'From an achievement' : `${icon('acorn')}${t.price}`;
           return h(
@@ -811,16 +799,14 @@ export class App {
                 if (owned) {
                   p.theme = t.id;
                   sfx.toggle(true);
-                  this.view.refresh(t.id);
-                  $('#play').style.background = themeLook(t.id).bgTop;
-                  $('#play').classList.toggle('is-dark', themeLook(t.id).dark);
+                  this.applyTheme();
                   refresh();
                 } else if (t.price !== null) {
                   const res = buyItem(p, 'theme', t.id);
                   buyMsg(res, t.name);
-                  if (res === 'ok') this.view.refresh(t.id);
+                  if (res === 'ok') this.applyTheme();
                   refresh();
-                }
+                } else this.toasts.show(`${icon('trophy')} Earned in Goals`);
               },
             },
             swatch,
@@ -842,7 +828,11 @@ export class App {
             {
               class: `tile${owned ? ' is-on' : ''}${focus === d.id ? ' is-focus' : ''}`,
               onclick: () => {
-                if (owned || d.price === null) return;
+                if (owned) return;
+                if (d.price === null) {
+                  this.toasts.show(`${icon('trophy')} Earned in Goals`);
+                  return;
+                }
                 const res = buyItem(p, 'decor', d.id);
                 buyMsg(res, d.name);
                 if (res === 'ok') this.view.refresh(undefined, undefined, p.owned.decor);
@@ -864,8 +854,196 @@ export class App {
       tabs,
       content,
     );
-    this.sheets.open(body, { label: 'Shop' });
-    if (focus) requestAnimationFrame(() => document.querySelector('.tile.is-focus')?.scrollIntoView({ block: 'center' }));
+    this.sheets.show(body, { label: 'Shop', key: 'shop' }, top);
+    if (focus && top) requestAnimationFrame(() => document.querySelector('.tile.is-focus')?.scrollIntoView({ block: 'center' }));
+  }
+
+  /** Repaints both canvases after the meadow theme changes. */
+  private applyTheme(): void {
+    const L = themeLook(this.p.theme);
+    this.view.refresh(this.p.theme);
+    $('#play').style.background = L.bgTop;
+    $('#play').classList.toggle('is-dark', L.dark);
+  }
+
+  /** Opens the shop's dress-up tab, optionally on one family and one slot. */
+  private openDressUp(species?: number, slot?: Slot): void {
+    if (species !== undefined) this.dressSp = species;
+    if (slot) this.dressSlot = slot;
+    this.openShop('dress');
+  }
+
+  /** A family has arrived once its level is reached or one of its babies came home. */
+  private familyMet(sp: number): boolean {
+    return (this.p.stats.rescued[sp] ?? 0) > 0 || SPECIES[sp].unlock <= this.p.level;
+  }
+
+  /**
+   * Dress up: pick a family, see it dressed, pick a slot, tap an item to wear it (buying it first
+   * if needed). Every family keeps its own look; one button copies this slot to every family.
+   */
+  private dressUp(refresh: () => void, buyMsg: (res: string, name: string) => void): HTMLElement {
+    const p = this.p;
+    if (!this.familyMet(this.dressSp)) this.dressSp = Math.max(0, SPECIES.findIndex((_, i) => this.familyMet(i)));
+    const sp = this.dressSp;
+    const slot = this.dressSlot;
+    const look = p.looks[sp];
+    const s = SPECIES[sp];
+    const rerender = () => this.openShop('dress', undefined, false);
+
+    const picker = h(
+      'div',
+      { class: 'fam-picker', role: 'tablist', 'aria-label': 'Families' },
+      ...SPECIES.map((f, i) =>
+        this.familyMet(i)
+          ? h(
+              'button',
+              {
+                class: `fam-pick${i === sp ? ' is-on' : ''}`,
+                role: 'tab',
+                'aria-selected': i === sp ? 'true' : 'false',
+                'aria-label': p.looks[i].tag && p.looks[i].name ? `${p.looks[i].name}, the ${f.plural.toLowerCase()}` : f.plural,
+                onclick: () => {
+                  if (i === sp) return;
+                  this.dressSp = i;
+                  sfx.chirp(i);
+                  rerender();
+                },
+              },
+              this.lookArt(i, p.looks[i], 44),
+            )
+          : h('span', { class: 'fam-pick is-locked', title: `Arrives at level ${f.unlock}`, 'aria-label': `Arrives at level ${f.unlock}`, html: icon('lock') }),
+      ),
+    );
+
+    let stage = this.dressStage(sp, 300, 128);
+    const named = look.tag && look.name;
+    const caption = h('p', { class: 'dress-caption', text: named ? `${look.name}, the ${s.name.toLowerCase()} family` : `The ${s.name.toLowerCase()} family` });
+
+    const chips = h(
+      'div',
+      { class: 'chips', role: 'tablist', 'aria-label': 'What to wear' },
+      ...SLOTS.map((sl) =>
+        h('button', {
+          class: `chip${sl === slot ? ' is-on' : ''}`,
+          role: 'tab',
+          'aria-selected': sl === slot ? 'true' : 'false',
+          text: SLOT_LABEL[sl],
+          onclick: () => {
+            if (sl === slot) return;
+            this.dressSlot = sl;
+            rerender();
+          },
+        }),
+      ),
+    );
+
+    // Naming, on the name-tag slot.
+    let nameRow: HTMLElement | null = null;
+    if (slot === 'tag') {
+      const input = h('input', {
+        class: 'name-input',
+        type: 'text',
+        value: look.name,
+        maxlength: String(NAME_MAX),
+        placeholder: look.tag ? 'Name this family' : 'Pick a tag first',
+        'aria-label': `Name for the ${s.name.toLowerCase()} family`,
+        autocomplete: 'off',
+        autocapitalize: 'words',
+        spellcheck: 'false',
+        enterkeyhint: 'done',
+        disabled: !look.tag,
+      });
+      input.addEventListener('input', () => {
+        setFamilyName(p, sp, input.value);
+        this.save();
+        const next = this.dressStage(sp, 300, 128);
+        stage.replaceWith(next);
+        stage = next;
+        caption.textContent = look.name ? `${look.name}, the ${s.name.toLowerCase()} family` : `The ${s.name.toLowerCase()} family`;
+      });
+      input.addEventListener('change', () => {
+        input.value = look.name;
+        this.view.refresh(undefined, p.looks);
+        this.renderHome();
+      });
+      input.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter') input.blur();
+      });
+      nameRow = h(
+        'div',
+        { class: 'name-row' },
+        input,
+        h('button', {
+          class: 'btn btn-small',
+          text: 'Surprise me',
+          disabled: !look.tag,
+          onclick: () => {
+            const ideas = NAME_IDEAS[sp].filter((n) => n !== look.name);
+            setFamilyName(p, sp, ideas[Math.floor(Math.random() * ideas.length)]);
+            sfx.chirp(sp);
+            this.view.refresh(undefined, p.looks);
+            refresh();
+          },
+        }),
+      );
+    }
+
+    const same = p.looks.every((l) => l[slot] === look[slot]);
+    const bar = h(
+      'div',
+      { class: 'dress-bar' },
+      h('span', { class: 'dress-hint', text: slot === 'tag' ? 'Names show on the cart, at home and on the way home' : 'Each family keeps its own look' }),
+      h('button', {
+        class: 'link-btn',
+        text: 'Same for every family',
+        disabled: same,
+        onclick: () => {
+          equipAll(p, slot, look[slot]);
+          sfx.toggle(true);
+          this.toasts.show(`${icon('sparkle')} Every family matches`);
+          this.view.refresh(undefined, p.looks);
+          refresh();
+        },
+      }),
+    );
+
+    const items: Item[] = [{ id: '', name: NONE_LABEL[slot], price: 0 }, ...SHELVES[slot].items];
+    const tiles = items.map((item) => {
+      const id = item.id === '' ? null : item.id;
+      const owned = id === null || owns(p, slot, id);
+      const on = look[slot] === id;
+      const sub = on ? 'Wearing' : owned ? 'Tap to wear' : item.price === null ? 'From Goals' : `${icon('acorn')}${item.price}`;
+      return h(
+        'button',
+        {
+          class: `tile tile-sm${on ? ' is-on' : ''}${!owned && item.price === null ? ' is-locked' : ''}`,
+          'aria-pressed': on ? 'true' : 'false',
+          onclick: () => {
+            if (on) return;
+            if (owned) {
+              equip(p, sp, slot, id);
+              sfx.toggle(true);
+              this.view.refresh(undefined, p.looks);
+              refresh();
+            } else if (item.price !== null && id) {
+              const res = buyItem(p, slot, id);
+              if (res === 'ok') {
+                equip(p, sp, slot, id);
+                this.view.refresh(undefined, p.looks);
+              }
+              buyMsg(res, item.name);
+              refresh();
+            } else this.toasts.show(`${icon('trophy')} Earned in Goals`);
+          },
+        },
+        this.itemArt(sp, slot, id, 84, 62),
+        h('span', { class: 'tile-name', text: item.name }),
+        h('span', { class: 'tile-sub', html: sub }),
+      );
+    });
+
+    return h('div', { class: 'dress' }, picker, h('div', { class: 'dress-stage' }, stage), caption, chips, nameRow, bar, h('div', { class: 'grid grid-3' }, ...tiles));
   }
 
   private openAlbum(): void {
@@ -873,19 +1051,29 @@ export class App {
     const tiles = SPECIES.map((s, i) => {
       const n = p.stats.rescued[i] ?? 0;
       const met = n > 0;
+      const look = p.looks[i];
+      const name = look.tag && look.name ? look.name : s.plural;
+      if (!met)
+        return h(
+          'div',
+          { class: 'tile is-locked' },
+          h('span', { style: 'display:grid;place-items:center;width:120px;height:70px;font:700 34px var(--font-display);color:var(--ink-faint)', text: '?' }),
+          h('span', { class: 'tile-name', text: 'Not met yet' }),
+          h('span', { class: 'tile-sub', text: `Arrives at level ${s.unlock}` }),
+        );
       return h(
-        'div',
-        { class: `tile${met ? '' : ''}` },
-        met ? this.familyArt(i, 120, 70) : h('span', { style: 'display:grid;place-items:center;width:120px;height:70px;font:700 34px var(--font-display);color:var(--ink-faint)', text: '?' }),
-        h('span', { class: 'tile-name', text: met ? `${s.name}s` : 'Not met yet' }),
-        h('span', { class: 'tile-sub', text: met ? `${fmt(n)} ${n === 1 ? s.baby : s.babies} home` : `Arrives at level ${s.unlock}` }),
+        'button',
+        { class: 'tile', 'aria-label': `${name}, ${fmt(n)} home. Dress up`, onclick: () => this.openDressUp(i) },
+        this.familyArt(i, 120, 70),
+        h('span', { class: 'tile-name', text: name }),
+        h('span', { class: 'tile-sub', text: `${fmt(n)} ${n === 1 ? s.baby : s.babies} home` }),
       );
     });
     const body = h(
       'div',
       { class: 'sheet-body' },
       h('h2', { class: 'sheet-title', text: 'Families' }),
-      h('p', { class: 'sheet-text', text: `${fmt(p.stats.babies)} babies home so far` }),
+      h('p', { class: 'sheet-text', text: `${fmt(p.stats.babies)} babies home so far. Tap a family to dress it up.` }),
       h('div', { class: 'grid' }, ...tiles),
     );
     this.sheets.open(body, { label: 'Families' });
@@ -999,24 +1187,134 @@ export class App {
     return c;
   }
 
+  private dpr(): number {
+    return Math.min(window.devicePixelRatio || 1, 3);
+  }
+
+  /** A family standing together in its own look: parent and one baby. */
   private familyArt(sp: number, w: number, hgt: number): HTMLCanvasElement {
+    const look = this.p.looks[sp];
     return this.canvas(w, hgt, (g) => {
-      const r = hgt * 0.27;
-      g.save();
-      g.translate(w * 0.36, hgt * 0.58);
-      paintHead(g, sp, r, { look: 1, hat: this.p.looks[sp].hat });
-      g.restore();
-      g.save();
-      g.translate(w * 0.74, hgt * 0.7);
-      paintHead(g, sp, r * 0.55, { baby: true, look: 3 });
-      g.restore();
+      const r = hgt * 0.23;
+      drawCritter(g, sp, w * 0.38, hgt * 0.94, r, { heading: 1, look: 1, hat: look.hat, neck: look.neck, face: look.face }, this.dpr());
+      drawCritter(g, sp, w * 0.74, hgt * 0.94, r * 0.62, { baby: true, heading: 1, look: 1, neck: look.neck }, this.dpr());
     });
   }
 
-  private headArt(sp: number, hat: string | null, size: number): HTMLCanvasElement {
+  /** A family's head as it's dressed now (the family picker). */
+  private lookArt(sp: number, look: FamilyLook, size: number): HTMLCanvasElement {
     return this.canvas(size, size, (g) => {
-      g.translate(size / 2, size * 0.6);
-      paintHead(g, sp, size * 0.27, { hat, look: 2 });
+      g.translate(size / 2, size * 0.62);
+      paintHead(g, sp, size * 0.3, { hat: look.hat, neck: look.neck, face: look.face, look: 2 });
+    });
+  }
+
+  /** One dress-up item, shown on the chosen family where it makes sense. */
+  private itemArt(sp: number, slot: Slot, id: string | null, w: number, hgt: number): HTMLCanvasElement {
+    const look = { ...this.p.looks[sp], [slot]: id };
+    const sl = SPECIES_LOOK[sp];
+    const empty = (g: CanvasRenderingContext2D) => {
+      g.strokeStyle = 'rgba(46, 58, 75, 0.25)';
+      g.lineWidth = 2;
+      g.setLineDash([4, 4]);
+      g.beginPath();
+      g.roundRect(w * 0.24, hgt * 0.3, w * 0.52, hgt * 0.4, hgt * 0.2);
+      g.stroke();
+      g.setLineDash([]);
+    };
+    return this.canvas(w, hgt, (g) => {
+      switch (slot) {
+        case 'hat':
+        case 'neck':
+        case 'face':
+          g.translate(w / 2, hgt * (slot === 'hat' ? 0.66 : 0.56));
+          paintHead(g, sp, hgt * (slot === 'hat' ? 0.27 : 0.32), { hat: look.hat, neck: look.neck, face: look.face, look: 2 });
+          break;
+        case 'cart': {
+          const cw = w * 0.78;
+          const ch = hgt * 0.46;
+          const x = (w - cw) / 2;
+          const y = (hgt - ch) / 2;
+          g.fillStyle = sl.light;
+          g.beginPath();
+          g.roundRect(x, y, cw, ch, ch * 0.4);
+          g.fill();
+          paintCartPattern(g, id, x, y, cw, ch, ch * 0.4, sl);
+          g.strokeStyle = INK;
+          g.lineWidth = 2;
+          g.beginPath();
+          g.roundRect(x, y, cw, ch, ch * 0.4);
+          g.stroke();
+          break;
+        }
+        case 'tag':
+          if (id) {
+            const name = this.p.looks[sp].name || SPECIES[sp].name;
+            g.font = '800 11px Nunito, sans-serif';
+            const need = g.measureText(name).width + 11 * 2.3;
+            paintNameTag(g, id, w / 2, hgt / 2, need > w - 4 ? Math.max(7, (11 * (w - 4)) / need) : 11, name);
+          } else empty(g);
+          break;
+        case 'trail':
+          if (!id) empty(g);
+          else
+            for (const [fx, fy, fs, rot] of [
+              [0.22, 0.68, 0.1, -0.3],
+              [0.4, 0.42, 0.13, 0.2],
+              [0.6, 0.62, 0.11, -0.1],
+              [0.78, 0.36, 0.09, 0.35],
+            ])
+              paintTrailBit(g, id, w * fx, hgt * fy, hgt * fs, rot);
+          break;
+      }
+    });
+  }
+
+  /** The dress-up stage: the parent in its look beside its cart, babies aboard, name and trail. */
+  private dressStage(sp: number, w: number, hgt: number): HTMLCanvasElement {
+    const look = this.p.looks[sp];
+    const sl = SPECIES_LOOK[sp];
+    return this.canvas(w, hgt, (g) => {
+      const ground = hgt * 0.8;
+      // Cart, with two babies riding.
+      const cw = w * 0.4;
+      const ch = hgt * 0.26;
+      const cx = w * 0.47;
+      const cy = ground - ch - hgt * 0.04;
+      g.fillStyle = 'rgba(46, 58, 75, 0.12)';
+      g.beginPath();
+      g.ellipse(cx + cw / 2, ground, cw * 0.55, hgt * 0.035, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = sl.light;
+      g.beginPath();
+      g.roundRect(cx, cy, cw, ch, ch * 0.42);
+      g.fill();
+      paintCartPattern(g, look.cart, cx, cy, cw, ch, ch * 0.42, sl);
+      g.strokeStyle = INK;
+      g.lineWidth = 2;
+      g.beginPath();
+      g.roundRect(cx, cy, cw, ch, ch * 0.42);
+      g.stroke();
+      for (const k of [0.3, 0.7]) {
+        g.save();
+        g.translate(cx + cw * k, cy + ch * 0.2);
+        paintHead(g, sp, hgt * 0.13, { baby: true, look: 3, neck: look.neck });
+        g.restore();
+      }
+      if (look.tag) {
+        if (look.name) paintNameTag(g, look.tag, cx + cw / 2, ground + hgt * 0.1, 12, look.name);
+        else paintTagCharm(g, look.tag, cx + cw - ch * 0.4, cy, ch * 0.7);
+      }
+      // The parent, facing its cart.
+      drawCritter(g, sp, w * 0.3, ground, hgt * 0.19, { heading: 1, look: 1, hat: look.hat, neck: look.neck, face: look.face }, this.dpr());
+      // A puff of its trail.
+      if (look.trail)
+        for (const [fx, fy, fs, rot] of [
+          [0.1, 0.62, 0.07, -0.3],
+          [0.15, 0.4, 0.09, 0.2],
+          [0.07, 0.26, 0.06, 0.4],
+        ])
+          paintTrailBit(g, look.trail, w * fx, hgt * fy, hgt * fs, rot);
     });
   }
 
@@ -1033,9 +1331,11 @@ export class App {
         });
         return;
       }
-      const u = id === 'fence' ? hgt * 0.36 : id === 'lanterns' || id === 'swing' || id === 'cottage' ? hgt * 0.62 : id === 'pond' ? hgt * 0.9 : hgt * 0.9;
+      const U: Record<string, number> = { fence: 0.36, lanterns: 0.62, swing: 0.62, cottage: 0.62, birdhouse: 0.82, scarecrow: 0.82, well: 0.86, kite: 0.78, balloon: 0.85 };
+      const Y: Record<string, number> = { pond: 0.72, picnic: 0.85, kite: 0.3, balloon: 0.58 };
+      const u = hgt * (U[id] ?? 0.9);
       const x = id === 'swing' ? w * 0.4 : w / 2;
-      const y = id === 'pond' ? hgt * 0.72 : hgt * 0.95;
+      const y = hgt * (Y[id] ?? 0.95);
       paintDecor(g, id, x, y, u);
     });
   }
