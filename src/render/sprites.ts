@@ -1,18 +1,35 @@
 /**
  * The animals, drawn in code: gouache-flat fills with a Prussian-ink outline.
  * Every family has its own color *and* silhouette (ears, beak, spikes…), so they read without color too.
- * Heads stay upright; the eyes look where the parent is heading.
- * Drawn once per (species, size, options) into an offscreen canvas and reused.
+ * Heads stay upright; the eyes look where the animal is heading.
+ * Heads (with whatever the family wears) are drawn once per option set into an offscreen canvas and
+ * reused; breathing and tilting are transforms on the cached image, so idle motion stays cheap.
+ * `drawCritter` adds a small body with feet that step, for babies in line and families walking home.
  */
 import { INK, SPECIES_LOOK } from '../config/theme';
 import type { Dir } from '../game/grid';
+import { blob, dot, paintFace, paintHat, paintNeck, tri, type FaceAnchors } from './outfits';
+
+export { paintHat } from './outfits';
 
 export interface HeadOpts {
   baby?: boolean;
   look?: Dir | null;
   hat?: string | null;
+  neck?: string | null;
+  face?: string | null;
   sleeping?: boolean;
+  /** Eyes shut for a blink. */
+  blink?: boolean;
+  /** Shy parent: a plain "?" with no outfit. */
   hidden?: boolean;
+}
+
+/** Breathing, squash and tilt, anchored at the chin (or the feet for a critter). */
+export interface Squash {
+  sx: number;
+  sy: number;
+  rot?: number;
 }
 
 const BLUSH = 'rgba(233, 110, 135, 0.42)';
@@ -22,13 +39,16 @@ const LY = [-1, 0, 1, 0];
 const cache = new Map<string, HTMLCanvasElement>();
 
 /** Draws a cached head centered on (cx, cy). `r` is the head radius in CSS pixels. */
-export function drawHead(ctx: CanvasRenderingContext2D, species: number, cx: number, cy: number, r: number, o: HeadOpts = {}, dpr = 2): void {
+export function drawHead(ctx: CanvasRenderingContext2D, species: number, cx: number, cy: number, r: number, o: HeadOpts = {}, dpr = 2, sq?: Squash): void {
   const rr = Math.max(4, Math.round(r * 2) / 2);
-  const key = `${species}|${rr}|${o.baby ? 1 : 0}|${o.look ?? '-'}|${o.hat ?? '-'}|${o.sleeping ? 1 : 0}|${o.hidden ? 1 : 0}|${dpr}`;
+  const hidden = !!o.hidden;
+  const key = `${species}|${rr}|${o.baby ? 1 : 0}|${o.look ?? '-'}|${hidden ? '-' : (o.hat ?? '-')}|${hidden ? '-' : (o.neck ?? '-')}|${
+    hidden ? '-' : (o.face ?? '-')
+  }|${o.sleeping ? 1 : 0}|${o.blink ? 1 : 0}|${hidden ? 1 : 0}|${dpr}`;
   let c = cache.get(key);
   if (!c) {
-    if (cache.size > 600) cache.clear();
-    const size = Math.ceil(rr * 3.4);
+    if (cache.size > 900) cache.clear();
+    const size = Math.ceil(rr * 3.6);
     c = document.createElement('canvas');
     c.width = Math.ceil(size * dpr);
     c.height = Math.ceil(size * dpr);
@@ -39,10 +59,20 @@ export function drawHead(ctx: CanvasRenderingContext2D, species: number, cx: num
     cache.set(key, c);
   }
   const size = c.width / dpr;
+  if (sq && (sq.sx !== 1 || sq.sy !== 1 || sq.rot)) {
+    const ay = cy + r * 0.9;
+    ctx.save();
+    ctx.translate(cx, ay);
+    if (sq.rot) ctx.rotate(sq.rot);
+    ctx.scale(sq.sx, sq.sy);
+    ctx.drawImage(c, -size / 2, cy - ay - size * 0.56, size, size);
+    ctx.restore();
+    return;
+  }
   ctx.drawImage(c, cx - size / 2, cy - size * 0.56, size, size);
 }
 
-/** Paints a head at the origin. Exposed for the home scene and intro cards. */
+/** Paints a head at the origin. Exposed for the home scene, intro cards and the dress-up preview. */
 export function paintHead(g: CanvasRenderingContext2D, species: number, r: number, o: HeadOpts = {}): void {
   const look = SPECIES_LOOK[species] ?? SPECIES_LOOK[0];
   const lw = Math.max(1.4, r * 0.085);
@@ -52,13 +82,13 @@ export function paintHead(g: CanvasRenderingContext2D, species: number, r: numbe
   g.strokeStyle = INK;
 
   if (o.hidden) {
+    // A shy parent shows nothing that would give its family away, outfit included.
     blob(g, 0, 0, r, r * 0.94, '#DCD5BF');
     g.fillStyle = INK;
     g.font = `700 ${Math.round(r * 1.1)}px Grandstander, Nunito, sans-serif`;
     g.textAlign = 'center';
     g.textBaseline = 'middle';
     g.fillText('?', 0, r * 0.06);
-    if (o.hat) paintHat(g, o.hat, r);
     return;
   }
 
@@ -164,7 +194,8 @@ export function paintHead(g: CanvasRenderingContext2D, species: number, r: numbe
   const ly = o.look != null ? LY[o.look] * er * 0.45 : 0;
   for (const s of [-1, 1]) {
     const x = s * eyeX;
-    if (o.sleeping) {
+    if (o.sleeping || o.blink) {
+      if (id === 4 && o.blink) dot(g, x, eyeY, er * 1.5, look.body);
       g.beginPath();
       g.arc(x, eyeY - er * 0.2, er * 0.95, Math.PI * 0.15, Math.PI * 0.85);
       g.stroke();
@@ -176,14 +207,17 @@ export function paintHead(g: CanvasRenderingContext2D, species: number, r: numbe
   }
 
   // Cheeks.
+  const cheekX = r * (id === 4 ? 0.66 : 0.6);
+  const cheekY = r * (id === 4 ? 0.18 : 0.26);
   g.fillStyle = BLUSH;
   for (const s of [-1, 1]) {
     g.beginPath();
-    g.ellipse(s * r * (id === 4 ? 0.66 : 0.6), r * (id === 4 ? 0.18 : 0.26), r * 0.15, r * 0.09, 0, 0, Math.PI * 2);
+    g.ellipse(s * cheekX, cheekY, r * 0.15, r * 0.09, 0, 0, Math.PI * 2);
     g.fill();
   }
 
   // Beak, noses, mouths, whiskers.
+  let mouthY = r * 0.42;
   switch (id) {
     case 0: {
       // duck: flat orange bill + a tuft
@@ -194,12 +228,14 @@ export function paintHead(g: CanvasRenderingContext2D, species: number, r: numbe
       g.moveTo(r * 0.04, -r * 0.92);
       g.quadraticCurveTo(r * 0.2, -r * 1.16, r * 0.4, -r * 1.0);
       g.stroke();
+      mouthY = r * 0.56;
       break;
     }
     case 4: {
       g.beginPath();
       g.arc(0, r * 0.12, r * 0.42, Math.PI * 0.2, Math.PI * 0.8);
       g.stroke();
+      mouthY = r * 0.36;
       break;
     }
     default: {
@@ -211,6 +247,7 @@ export function paintHead(g: CanvasRenderingContext2D, species: number, r: numbe
       g.quadraticCurveTo(-r * 0.07, ny + r * 0.24, 0, ny + r * 0.1);
       g.quadraticCurveTo(r * 0.07, ny + r * 0.24, r * 0.14, ny + r * 0.16);
       g.stroke();
+      mouthY = ny + r * 0.11;
       if (id === 2 || id === 7) {
         g.lineWidth = lw * 0.6;
         for (const s of [-1, 1]) {
@@ -226,39 +263,10 @@ export function paintHead(g: CanvasRenderingContext2D, species: number, r: numbe
     }
   }
 
+  const anchors: FaceAnchors = { eyeX, eyeY, er, cheekX, cheekY, mouthY };
+  if (o.face) paintFace(g, o.face, r, anchors);
+  if (o.neck) paintNeck(g, o.neck, r);
   if (o.hat) paintHat(g, o.hat, r);
-}
-
-function blob(g: CanvasRenderingContext2D, x: number, y: number, rx: number, ry: number, fill: string, stroke = true): void {
-  g.beginPath();
-  g.ellipse(x, y, rx, ry, 0, 0, Math.PI * 2);
-  g.fillStyle = fill;
-  g.fill();
-  if (stroke) g.stroke();
-}
-
-function dot(g: CanvasRenderingContext2D, x: number, y: number, r: number, fill: string, alpha = 1): void {
-  g.save();
-  g.globalAlpha = alpha;
-  g.beginPath();
-  g.arc(x, y, r, 0, Math.PI * 2);
-  g.fillStyle = fill;
-  g.fill();
-  g.restore();
-}
-
-function tri(g: CanvasRenderingContext2D, a: number[], b: number[], c: number[], fill: string, stroke = true, alpha = 1): void {
-  g.save();
-  g.globalAlpha = alpha;
-  g.beginPath();
-  g.moveTo(a[0], a[1]);
-  g.quadraticCurveTo((a[0] + b[0]) / 2 + (b[1] - a[1]) * 0.08, (a[1] + b[1]) / 2, b[0], b[1]);
-  g.quadraticCurveTo((b[0] + c[0]) / 2, (b[1] + c[1]) / 2 - (c[0] - b[0]) * 0.08, c[0], c[1]);
-  g.closePath();
-  g.fillStyle = fill;
-  g.fill();
-  if (stroke) g.stroke();
-  g.restore();
 }
 
 function clipHead(g: CanvasRenderingContext2D, r: number): void {
@@ -273,121 +281,115 @@ function outlineHead(g: CanvasRenderingContext2D, r: number): void {
   g.stroke();
 }
 
-/** Hats sit on the crown of the head, a little to one side. */
-export function paintHat(g: CanvasRenderingContext2D, hat: string, r: number): void {
-  g.save();
-  g.lineWidth = Math.max(1.2, r * 0.075);
-  g.strokeStyle = INK;
-  switch (hat) {
-    case 'flower': {
-      g.translate(r * 0.46, -r * 0.78);
-      for (let i = 0; i < 6; i++) {
-        const a = (i / 6) * Math.PI * 2;
-        blob(g, Math.cos(a) * r * 0.2, Math.sin(a) * r * 0.2, r * 0.15, r * 0.15, '#FFFFFF');
-      }
-      blob(g, 0, 0, r * 0.13, r * 0.13, '#F6CF4E');
-      break;
-    }
-    case 'bow': {
-      g.translate(r * 0.42, -r * 0.8);
-      g.rotate(0.3);
-      tri(g, [0, 0], [-r * 0.42, -r * 0.24], [-r * 0.42, r * 0.24], '#D9506E');
-      tri(g, [0, 0], [r * 0.42, -r * 0.24], [r * 0.42, r * 0.24], '#D9506E');
-      blob(g, 0, 0, r * 0.11, r * 0.13, '#B23C58');
-      break;
-    }
-    case 'leaf': {
-      g.translate(r * 0.1, -r * 0.92);
-      g.rotate(-0.5);
-      g.beginPath();
-      g.moveTo(0, 0);
-      g.quadraticCurveTo(r * 0.36, -r * 0.3, 0, -r * 0.78);
-      g.quadraticCurveTo(-r * 0.36, -r * 0.3, 0, 0);
-      g.fillStyle = '#6FAF57';
-      g.fill();
-      g.stroke();
-      g.beginPath();
-      g.moveTo(0, r * 0.1);
-      g.lineTo(0, -r * 0.6);
-      g.stroke();
-      break;
-    }
-    case 'beanie': {
-      g.beginPath();
-      g.moveTo(-r * 0.9, -r * 0.38);
-      g.bezierCurveTo(-r * 0.92, -r * 1.25, r * 0.92, -r * 1.25, r * 0.9, -r * 0.38);
-      g.closePath();
-      g.fillStyle = '#5FA8C9';
-      g.fill();
-      g.stroke();
-      g.beginPath();
-      g.roundRect(-r * 0.96, -r * 0.52, r * 1.92, r * 0.26, r * 0.12);
-      g.fillStyle = '#4B8FB0';
-      g.fill();
-      g.stroke();
-      blob(g, 0, -r * 1.12, r * 0.18, r * 0.18, '#FBF8EC');
-      break;
-    }
-    case 'straw': {
-      blob(g, 0, -r * 0.7, r * 1.22, r * 0.24, '#E9C46A');
-      g.beginPath();
-      g.moveTo(-r * 0.56, -r * 0.72);
-      g.bezierCurveTo(-r * 0.56, -r * 1.3, r * 0.56, -r * 1.3, r * 0.56, -r * 0.72);
-      g.closePath();
-      g.fillStyle = '#F2D488';
-      g.fill();
-      g.stroke();
-      g.fillStyle = '#D9506E';
-      g.fillRect(-r * 0.55, -r * 0.86, r * 1.1, r * 0.13);
-      break;
-    }
-    case 'party': {
-      g.translate(r * 0.22, -r * 0.78);
-      g.rotate(0.28);
-      g.beginPath();
-      g.moveTo(-r * 0.36, 0);
-      g.lineTo(0, -r * 0.92);
-      g.lineTo(r * 0.36, 0);
-      g.closePath();
-      g.fillStyle = '#A994D8';
-      g.fill();
-      g.save();
-      g.clip();
-      g.fillStyle = '#F6CF4E';
-      for (let i = 0; i < 3; i++) g.fillRect(-r, -r * (0.2 + i * 0.3), r * 2, r * 0.1);
-      g.restore();
-      g.stroke();
-      blob(g, 0, -r * 0.94, r * 0.13, r * 0.13, '#F3A6BC');
-      break;
-    }
-    case 'crown': {
-      g.translate(0, -r * 0.8);
-      g.beginPath();
-      g.moveTo(-r * 0.5, 0);
-      g.lineTo(-r * 0.56, -r * 0.5);
-      g.lineTo(-r * 0.25, -r * 0.24);
-      g.lineTo(0, -r * 0.6);
-      g.lineTo(r * 0.25, -r * 0.24);
-      g.lineTo(r * 0.56, -r * 0.5);
-      g.lineTo(r * 0.5, 0);
-      g.closePath();
-      g.fillStyle = '#F3C343';
-      g.fill();
-      g.stroke();
-      dot(g, 0, -r * 0.18, r * 0.08, '#D9506E');
-      break;
-    }
-    case 'wreath': {
-      const colors = ['#F3A6BC', '#FFFFFF', '#F6CF4E', '#A994D8', '#F3A6BC'];
-      for (let i = 0; i < 5; i++) {
-        const a = Math.PI * (1.15 + (i / 4) * 0.7);
-        const x = Math.cos(a) * r * 0.86;
-        const y = Math.sin(a) * r * 0.8 - r * 0.06;
-        blob(g, x, y, r * 0.17, r * 0.17, colors[i]);
-        dot(g, x, y, r * 0.06, '#E9A23B');
-      }
-      break;
+// ───────── whole little animals ─────────
+
+export interface CritterOpts extends HeadOpts {
+  /** Which way the body points: 1 right, 3 left. */
+  heading?: 1 | 3;
+}
+
+/**
+ * A small whole animal standing with its feet at (x, y). `r` is the head radius.
+ * `step` is the walk phase in radians: feet lift in turn and the body bobs.
+ * `sq` squashes and stretches the whole animal from its feet.
+ */
+export function drawCritter(
+  ctx: CanvasRenderingContext2D,
+  species: number,
+  x: number,
+  y: number,
+  r: number,
+  o: CritterOpts = {},
+  dpr = 2,
+  step: number | null = null,
+  sq?: Squash,
+): void {
+  const look = SPECIES_LOOK[species] ?? SPECIES_LOOK[0];
+  const side = o.heading === 1 ? 1 : -1;
+  const walking = step !== null;
+  const bob = walking ? Math.abs(Math.sin(step)) * r * 0.12 : 0;
+  ctx.save();
+  ctx.translate(x, y);
+  if (sq) {
+    if (sq.rot) ctx.rotate(sq.rot);
+    ctx.scale(sq.sx, sq.sy);
+  }
+  ctx.lineJoin = 'round';
+  ctx.lineCap = 'round';
+  ctx.strokeStyle = INK;
+  ctx.lineWidth = Math.max(1.1, r * 0.08);
+
+  // Shadow.
+  ctx.fillStyle = 'rgba(46, 58, 75, 0.13)';
+  ctx.beginPath();
+  ctx.ellipse(0, r * 0.04, r * 0.62, r * 0.14, 0, 0, Math.PI * 2);
+  ctx.fill();
+
+  // Feet.
+  const footCol = species === 0 ? look.accent : look.deep;
+  for (const s of [-1, 1]) {
+    const lift = walking ? Math.max(0, Math.sin(step + (s > 0 ? 0 : Math.PI))) * r * 0.2 : 0;
+    blob(ctx, s * r * 0.26, -r * 0.06 - lift, r * 0.17, r * 0.1, footCol);
+  }
+
+  const by = -r * 0.52 - bob;
+  // Tail, behind the body.
+  paintTail(ctx, species, -side * r * 0.5, by - r * 0.04, r, look);
+  // Body and belly.
+  blob(ctx, 0, by, r * 0.64, r * 0.5, look.body);
+  if (species !== 6) blob(ctx, side * r * 0.1, by + r * 0.1, r * 0.34, r * 0.28, look.light, false);
+  else {
+    // hedgehog: a few back spikes
+    ctx.fillStyle = look.deep;
+    for (let i = 0; i < 3; i++) {
+      const bx = -side * r * (0.15 + i * 0.16);
+      tri(ctx, [bx - r * 0.1, by - r * 0.3], [bx - side * r * 0.12, by - r * 0.62], [bx + r * 0.12, by - r * 0.34], look.deep);
     }
   }
-  g.restore();
+  ctx.restore();
+
+  // Head on top (cached, outfit included), riding the bob.
+  const sx = sq?.sx ?? 1;
+  const sy = sq?.sy ?? 1;
+  const hy = y + (-r * 1.66 - bob) * sy;
+  drawHead(ctx, species, x, hy, r * Math.min(sx, 1.04), o, dpr, sq?.rot ? { sx: 1, sy: 1, rot: sq.rot } : undefined);
+}
+
+function paintTail(g: CanvasRenderingContext2D, species: number, x: number, y: number, r: number, look: (typeof SPECIES_LOOK)[number]): void {
+  const s = Math.sign(x) || 1;
+  switch (species) {
+    case 0: // duck: a perky tail
+      tri(g, [x - s * r * 0.1, y - r * 0.1], [x + s * r * 0.3, y - r * 0.34], [x + s * r * 0.05, y + r * 0.12], look.body);
+      break;
+    case 1: // bunny: a cotton puff
+      blob(g, x, y + r * 0.04, r * 0.2, r * 0.2, '#FFFFFF');
+      break;
+    case 2: // cat: a curly tail
+    case 7: // mouse: a thin one
+      g.save();
+      g.strokeStyle = INK;
+      g.lineWidth = species === 2 ? r * 0.22 : r * 0.12;
+      g.beginPath();
+      g.moveTo(x, y + r * 0.1);
+      g.quadraticCurveTo(x + s * r * 0.5, y + r * 0.1, x + s * r * 0.45, y - r * 0.45);
+      g.stroke();
+      g.strokeStyle = species === 2 ? look.body : look.accent;
+      g.lineWidth = species === 2 ? r * 0.12 : r * 0.05;
+      g.stroke();
+      g.restore();
+      break;
+    case 3: // fox: big brush with a white tip
+      g.save();
+      g.beginPath();
+      g.ellipse(x + s * r * 0.22, y - r * 0.12, r * 0.38, r * 0.2, -s * 0.6, 0, Math.PI * 2);
+      g.fillStyle = look.body;
+      g.fill();
+      g.stroke();
+      g.restore();
+      blob(g, x + s * r * 0.48, y - r * 0.32, r * 0.12, r * 0.1, look.light);
+      break;
+    case 5: // bear: a nub
+      blob(g, x, y, r * 0.12, r * 0.12, look.body);
+      break;
+  }
 }
