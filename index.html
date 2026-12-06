@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover" />
+    <meta name="color-scheme" content="light" />
+    <meta name="apple-mobile-web-app-capable" content="yes" />
+    <meta name="mobile-web-app-capable" content="yes" />
+    <meta name="apple-mobile-web-app-status-bar-style" content="default" />
+    <meta name="apple-mobile-web-app-title" content="Meadow Jam" />
+    <meta name="description" content="Help the animal families get home." />
+    <title>Meadow Jam</title>
+  </head>
+  <body>
+    <main id="app">
+      <section class="screen" id="home" aria-label="Home">
+        <div class="meadow-wrap">
+          <canvas class="meadow" id="meadow" aria-label="Your home meadow"></canvas>
+          <div class="home-top">
+            <button class="acorn-chip" id="home-acorns" aria-label="Acorns, open the shop"></button>
+            <button class="icon-btn" id="btn-settings" aria-label="Settings"></button>
+          </div>
+        </div>
+        <div class="home-body">
+          <div class="home-hero">
+            <h1 class="title">Meadow Jam</h1>
+            <p class="greeting" id="greeting"></p>
+          </div>
+          <button class="btn btn-primary btn-play" id="btn-play"></button>
+          <section class="card daily" aria-labelledby="daily-title">
+            <header class="card-head">
+              <h2 id="daily-title">Today</h2>
+              <span class="card-meta" id="daily-meta"></span>
+            </header>
+            <ul class="goals" id="goals"></ul>
+          </section>
+          <nav class="home-nav" aria-label="More">
+            <button class="nav-btn" id="nav-achievements"></button>
+            <button class="nav-btn" id="nav-shop"></button>
+            <button class="nav-btn" id="nav-album"></button>
+            <button class="nav-btn" id="nav-notes"></button>
+          </nav>
+        </div>
+      </section>
+
+      <section class="screen" id="play" aria-label="Level">
+        <header class="hud">
+          <button class="icon-btn" id="btn-pause" aria-label="Pause"></button>
+          <div class="hud-title">
+            <span class="hud-level" id="hud-level"></span>
+            <span class="hud-tag" id="hud-tag" hidden></span>
+          </div>
+          <div class="hud-right" id="hud-right"></div>
+        </header>
+        <div class="stage" id="stage">
+          <canvas id="board" aria-label="Meadow board"></canvas>
+          <div class="coach" id="coach" hidden></div>
+          <div class="pointer" id="pointer" hidden></div>
+        </div>
+        <footer class="helpers" id="helpers"></footer>
+      </section>
+    </main>
+    <div id="sheets"></div>
+    <div class="toast" id="toast" role="status" aria-live="polite"></div>
+    <script type="module" src="/src/main.ts"></script>
+  </body>
+</html>

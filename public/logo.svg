@@ -1,0 +1,31 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512">
+  <rect width="512" height="512" fill="#DCEBC9"/>
+  <path d="M0 360 C120 320 260 350 512 318 L512 512 L0 512 Z" fill="#B9D69A"/>
+  <g stroke="#2E3A4B" stroke-width="12" stroke-linejoin="round" stroke-linecap="round">
+    <!-- parent duck -->
+    <path d="M226 118 q12 -42 44 -26 M240 118 q22 -34 48 -12" fill="none"/>
+    <ellipse cx="236" cy="236" rx="124" ry="116" fill="#F6CF4E"/>
+    <ellipse cx="236" cy="282" rx="52" ry="23" fill="#EE8A3C"/>
+    <!-- baby duck -->
+    <ellipse cx="392" cy="356" rx="62" ry="58" fill="#F6CF4E"/>
+    <ellipse cx="392" cy="380" rx="25" ry="12" fill="#EE8A3C"/>
+  </g>
+  <g fill="#2E3A4B">
+    <circle cx="194" cy="226" r="15"/>
+    <circle cx="278" cy="226" r="15"/>
+    <circle cx="372" cy="348" r="10"/>
+    <circle cx="412" cy="348" r="10"/>
+  </g>
+  <g fill="#FFFFFF">
+    <circle cx="199" cy="220" r="5.5"/>
+    <circle cx="283" cy="220" r="5.5"/>
+    <circle cx="375" cy="344" r="3.5"/>
+    <circle cx="415" cy="344" r="3.5"/>
+  </g>
+  <g fill="rgba(233,110,135,0.45)">
+    <ellipse cx="162" cy="262" rx="19" ry="11"/>
+    <ellipse cx="310" cy="262" rx="19" ry="11"/>
+    <ellipse cx="356" cy="370" rx="10" ry="6"/>
+    <ellipse cx="428" cy="370" rx="10" ry="6"/>
+  </g>
+</svg>
