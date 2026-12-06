@@ -166,7 +166,7 @@ export class App {
     $('#nav-album').innerHTML = `${icon('album')}<span>Families</span>`;
     $('#nav-notes').innerHTML = `${icon('envelope')}<span>Notes</span>${unseen ? `<span class="badge">${unseen}</span>` : ''}`;
 
-    this.home.set(p.theme, p.owned.decor, p.looks[0].hat, p.stats.rescued);
+    this.home.set(p.theme, p.owned.decor, p.looks, p.stats.rescued);
     document.body.style.background = themeLook(p.theme).dark ? '#1E2A3E' : '';
   }
 

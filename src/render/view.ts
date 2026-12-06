@@ -830,7 +830,7 @@ export class BoardView {
       while (k < slots.length) {
         const [x, y, room, most] = slots[k++];
         const u = Math.min(room / DECOR_FOOT[id], most, 40);
-        if (u < 16) continue;
+        if (u < 20) continue;
         paintDecor(b, id, x, y, u);
         if (id === 'windmill') paintBlades(b, x, y - u * 0.55, u * 0.55, 0.4);
         break;

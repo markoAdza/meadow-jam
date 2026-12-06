@@ -38,6 +38,10 @@ export const SPECIES_LOOK: readonly SpeciesLook[] = [
 ];
 
 export interface ThemeLook {
+  /** Top of the home-meadow sky. */
+  sky: string;
+  /** Near ground of the home meadow, where families wander (defaults to the pad color). */
+  hill?: string;
   /** Top and bottom of the play-screen sky/background. */
   bgTop: string;
   bgBottom: string;
@@ -63,6 +67,7 @@ export interface ThemeLook {
 
 export const THEME_LOOK: Record<string, ThemeLook> = {
   spring: {
+    sky: '#E6F0EC',
     bgTop: '#DCEBC9',
     bgBottom: '#C9DFAE',
     ground: '#EFE4C2',
@@ -79,6 +84,7 @@ export const THEME_LOOK: Record<string, ThemeLook> = {
     dark: false,
   },
   autumn: {
+    sky: '#F6E4C6',
     bgTop: '#F1DFC0',
     bgBottom: '#E6C99B',
     ground: '#F2E6CC',
@@ -95,6 +101,7 @@ export const THEME_LOOK: Record<string, ThemeLook> = {
     dark: false,
   },
   blossom: {
+    sky: '#FBE9EE',
     bgTop: '#F7E1E6',
     bgBottom: '#EDCBD5',
     ground: '#F8EEE6',
@@ -110,7 +117,43 @@ export const THEME_LOOK: Record<string, ThemeLook> = {
     ink: INK,
     dark: false,
   },
+  lavender: {
+    sky: '#F1EDF8',
+    bgTop: '#E4DEF0',
+    bgBottom: '#D2C7E6',
+    ground: '#F5F0E7',
+    groundEdge: '#DCCFBE',
+    groundDot: '#E8DFD3',
+    path: '#EFE7DB',
+    pathEdge: '#CDBFA9',
+    pad: '#C2D3AC',
+    padEdge: '#93AE7E',
+    grass: '#A79CCB',
+    bits: ['#A994D8', '#C9B9EC', '#FFFFFF', '#8B76C3'],
+    rock: '#A8A4AF',
+    ink: INK,
+    dark: false,
+  },
+  seaside: {
+    sky: '#E4F4F8',
+    bgTop: '#D3EBF1',
+    bgBottom: '#B9DCE7',
+    hill: '#F1E3BF',
+    ground: '#F7EDD3',
+    groundEdge: '#E0CC9C',
+    groundDot: '#ECDFBA',
+    path: '#F3E6C5',
+    pathEdge: '#D7C08F',
+    pad: '#AED9DF',
+    padEdge: '#7DB7C3',
+    grass: '#A3CDB4',
+    bits: ['#FFFFFF', '#F3A6BC', '#86C6D8', '#F6CF4E'],
+    rock: '#B0A99C',
+    ink: INK,
+    dark: false,
+  },
   snow: {
+    sky: '#EEF4F9',
     bgTop: '#E4EEF5',
     bgBottom: '#D3E2EE',
     ground: '#F7FAFC',
@@ -127,6 +170,7 @@ export const THEME_LOOK: Record<string, ThemeLook> = {
     dark: false,
   },
   night: {
+    sky: '#1B2438',
     bgTop: '#26324A',
     bgBottom: '#1E2A3E',
     ground: '#3A4A63',

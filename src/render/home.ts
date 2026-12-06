@@ -1,11 +1,14 @@
 /**
  * The home meadow on the home screen: decorations she earns or buys, and the families she has
- * brought home wandering about. Tap a family and it hops; tap an empty decor spot to shop for it.
+ * brought home wandering about, each dressed in its own look and wearing its name.
+ * Tap a family and it hops; tap an empty decor spot to shop for it.
  */
 import { HONEY, INK, themeLook, type ThemeLook } from '../config/theme';
 import { DECOR } from '../game/cosmetics';
+import { emptyLook, type FamilyLook } from '../game/profile';
 import { clamp01, easeOutCubic } from './ease';
-import { drawHead } from './sprites';
+import { paintNameTag, paintTrailBit } from './outfits';
+import { drawCritter } from './sprites';
 
 export interface HomeHooks {
   onTapDecor(id: string, owned: boolean): void;
@@ -23,6 +26,10 @@ interface Wanderer {
   face: 1 | 3;
   hopAt: number;
   phase: number;
+  /** Name-pill opacity: names fade out where they would overlap a nearer family's. */
+  nameA: number;
+  /** Where the name pill is centered, kept on screen. */
+  nameX: number;
 }
 
 const reduced = () => matchMedia('(prefers-reduced-motion: reduce)').matches;
@@ -34,12 +41,13 @@ export class HomeView {
   private dpr = 1;
   private look: ThemeLook = themeLook('spring');
   private owned = new Set<string>();
-  private hat: string | null = null;
+  private looks: FamilyLook[] = [];
   private fam: Wanderer[] = [];
   private bg: HTMLCanvasElement | null = null;
   private running = false;
   private visible = false;
   private last = 0;
+  private lastNames = 0;
 
   constructor(
     private canvas: HTMLCanvasElement,
@@ -50,10 +58,10 @@ export class HomeView {
     new ResizeObserver(() => this.resize()).observe(canvas);
   }
 
-  set(theme: string, owned: string[], hat: string | null, rescued: number[]): void {
+  set(theme: string, owned: string[], looks: FamilyLook[], rescued: number[]): void {
     this.look = themeLook(theme);
     this.owned = new Set(owned);
-    this.hat = hat;
+    this.looks = looks;
     this.bg = null;
     // Up to 8 families, shared out by how many babies of each kind she brought home.
     const total = rescued.reduce((a, n) => a + (n ?? 0), 0);
@@ -82,6 +90,8 @@ export class HomeView {
           face: 1,
           hopAt: -9,
           phase: Math.random() * 6,
+          nameA: 0,
+          nameX: 0,
         }
       );
     });
@@ -153,7 +163,7 @@ export class HomeView {
     for (const f of [...this.fam].reverse()) {
       const fx = f.x * this.W;
       const fy = f.y * this.H;
-      if (Math.hypot(x - fx, y - (fy - this.unit() * 0.2)) < this.unit() * 0.55) {
+      if (Math.hypot(x - fx, y - (fy - this.unit() * 0.32)) < this.unit() * 0.55) {
         f.hopAt = performance.now() / 1000;
         this.hooks.onTapFamily(f.species);
         this.kick();
@@ -184,38 +194,120 @@ export class HomeView {
     ctx.drawImage(this.bg, 0, 0, this.W, this.H);
     const u = this.unit();
 
+    const still = reduced();
     // Windmill blades turn slowly.
     if (this.owned.has('windmill')) {
       const d = DECOR.find((x) => x.id === 'windmill')!;
-      this.blades(d.x * this.W, d.y * this.H - u * 0.55, u * 0.55, reduced() ? 0.3 : t * 0.6);
+      this.blades(d.x * this.W, d.y * this.H - u * 0.55, u * 0.55, still ? 0.3 : t * 0.6);
+    }
+    // The kite and the balloon drift a little.
+    for (const d of DECOR) {
+      if (!d.sky || d.id === 'rainbow' || !this.owned.has(d.id)) continue;
+      const k = d.id === 'kite' ? 1 : 0.5;
+      const dx = still ? 0 : Math.sin(t * 0.7 * k + d.x * 9) * u * 0.08;
+      const dy = still ? 0 : Math.sin(t * 0.9 * k + d.x * 5) * u * 0.05;
+      ctx.save();
+      if (d.id === 'kite') {
+        ctx.translate(d.x * this.W + dx, d.y * this.H + dy);
+        ctx.rotate(still ? 0 : Math.sin(t * 1.1) * 0.08);
+        paintDecor(ctx, d.id, 0, 0, u);
+      } else paintDecor(ctx, d.id, d.x * this.W + dx, d.y * this.H + dy, u);
+      ctx.restore();
     }
 
+    this.placeNames(u, still);
     for (const f of this.fam) {
       const x = f.x * this.W;
       const y = f.y * this.H;
-      const walk = f.wait > 0 ? 0 : Math.abs(Math.sin(f.phase)) * u * 0.06;
+      const look = this.looks[f.species] ?? emptyLook();
+      const walking = f.wait <= 0 && !still;
       const hk = clamp01((t - f.hopAt) / 0.45);
       const hop = hk < 1 ? Math.sin(hk * Math.PI) * u * 0.35 : 0;
-      // Shadow.
-      ctx.fillStyle = 'rgba(46,58,75,0.12)';
-      ctx.beginPath();
-      ctx.ellipse(x, y + u * 0.02, u * 0.3, u * 0.08, 0, 0, Math.PI * 2);
-      ctx.fill();
-      // Babies trail behind.
-      for (let b = 0; b < f.babies; b++) {
-        const bx = x - (f.face === 1 ? 1 : -1) * u * (0.42 + b * 0.3);
-        const bw = f.wait > 0 ? 0 : Math.abs(Math.sin(f.phase + 1.3 * (b + 1))) * u * 0.05;
-        drawHead(ctx, f.species, bx, y - u * 0.12 - bw, u * 0.15, { baby: true, look: f.face }, this.dpr);
+      const r = u * 0.2;
+      // Babies trail behind, in the family's neckwear.
+      for (let b = f.babies - 1; b >= 0; b--) {
+        const bx = x - (f.face === 1 ? 1 : -1) * u * (0.4 + b * 0.27);
+        drawCritter(
+          ctx,
+          f.species,
+          bx,
+          y,
+          r * 0.62,
+          { baby: true, heading: f.face, look: f.face, neck: look.neck, blink: !still && this.blinking(t, f.phase + b + 1) },
+          this.dpr,
+          walking ? f.phase + 1.3 * (b + 1) : null,
+          walking || still ? undefined : this.breath(t, f.phase + b + 1, 0.03),
+        );
       }
-      drawHead(ctx, f.species, x, y - u * 0.24 - walk - hop, u * 0.26, { look: f.face, hat: this.hat }, this.dpr);
+      drawCritter(
+        ctx,
+        f.species,
+        x,
+        y - hop,
+        r,
+        { heading: f.face, look: f.face, hat: look.hat, neck: look.neck, face: look.face, blink: !still && this.blinking(t, f.phase) },
+        this.dpr,
+        walking ? f.phase : null,
+        walking || still ? undefined : this.breath(t, f.phase, 0.022),
+      );
+      // Its name, when it wears a tag and has one.
+      if (look.tag && look.name && f.nameA > 0.01) {
+        ctx.save();
+        ctx.globalAlpha = f.nameA;
+        paintNameTag(ctx, look.tag, f.nameX, y - hop - r * 4.1, this.namePx(u), look.name);
+        ctx.restore();
+      }
+      // A tap puffs up a little of the family's trail.
       if (hk < 1 && hk > 0) {
+        ctx.save();
         ctx.globalAlpha = 1 - hk;
-        ctx.fillStyle = '#E96E87';
-        const hy = y - u * 0.75 - easeOutCubic(hk) * u * 0.3;
-        heart(ctx, x, hy, u * 0.09);
-        ctx.globalAlpha = 1;
+        const hy = y - r * 3.6 - easeOutCubic(hk) * u * 0.3;
+        paintTrailBit(ctx, look.trail ?? 'hearts', x, hy, u * 0.09, 0);
+        paintTrailBit(ctx, look.trail ?? 'hearts', x - u * 0.16, hy + u * 0.12, u * 0.06, -0.4);
+        paintTrailBit(ctx, look.trail ?? 'hearts', x + u * 0.16, hy + u * 0.1, u * 0.06, 0.4);
+        ctx.restore();
       }
     }
+  }
+
+  private namePx(u: number): number {
+    return Math.max(9, Math.round(u * 0.15));
+  }
+
+  /** Nearer families keep their names; a name that would overlap one fades out until they part. */
+  private placeNames(u: number, still: boolean): void {
+    const ctx = this.ctx;
+    const px = this.namePx(u);
+    ctx.font = `800 ${px}px Nunito, sans-serif`;
+    const placed: { x0: number; x1: number; y0: number; y1: number }[] = [];
+    const dt = Math.min(0.05, Math.max(0, performance.now() / 1000 - this.lastNames));
+    this.lastNames = performance.now() / 1000;
+    for (const f of [...this.fam].sort((a, b) => b.y - a.y)) {
+      const look = this.looks[f.species] ?? emptyLook();
+      let want = 0;
+      if (look.tag && look.name) {
+        const w = ctx.measureText(look.name).width + px * 2.3;
+        const cx = Math.max(w / 2 + 4, Math.min(this.W - w / 2 - 4, f.x * this.W));
+        f.nameX = cx;
+        const cy = f.y * this.H - u * 0.2 * 4.1;
+        const box = { x0: cx - w / 2 - 2, x1: cx + w / 2 + 2, y0: cy - px, y1: cy + px };
+        if (!placed.some((b) => b.x0 < box.x1 && box.x0 < b.x1 && b.y0 < box.y1 && box.y0 < b.y1)) {
+          placed.push(box);
+          want = 1;
+        }
+      }
+      f.nameA = still ? want : f.nameA + (want - f.nameA) * Math.min(1, dt * 6);
+    }
+  }
+
+  private breath(t: number, ph: number, amp: number): { sx: number; sy: number } {
+    const s = Math.sin(t * 2.1 + ph);
+    return { sx: 1 - s * amp * 0.6, sy: 1 + s * amp };
+  }
+
+  private blinking(t: number, ph: number): boolean {
+    const period = 3.2 + (ph % 1) * 2.8;
+    return (t + ph * 7) % period < 0.13;
   }
 
   // ───────── static scene ─────────
@@ -230,7 +322,7 @@ export class HomeView {
     const W = this.W;
     const H = this.H;
     const sky = g.createLinearGradient(0, 0, 0, H * 0.5);
-    sky.addColorStop(0, L.dark ? '#1B2438' : L === themeLook('autumn') ? '#F6E4C6' : L === themeLook('blossom') ? '#FBE9EE' : '#E6F0EC');
+    sky.addColorStop(0, L.sky);
     sky.addColorStop(1, L.bgTop);
     g.fillStyle = sky;
     g.fillRect(0, 0, W, H);
@@ -246,7 +338,7 @@ export class HomeView {
     g.lineTo(W, H);
     g.lineTo(0, H);
     g.fill();
-    g.fillStyle = L.pad;
+    g.fillStyle = L.hill ?? L.pad;
     g.beginPath();
     g.moveTo(0, H * 0.5);
     g.bezierCurveTo(W * 0.3, H * 0.42, W * 0.6, H * 0.52, W, H * 0.44);
@@ -267,7 +359,8 @@ export class HomeView {
         .slice(0, 2)
         .map((d) => d.id),
     );
-    for (const d of DECOR) {
+    // Back to front, so nearer things overlap farther ones.
+    for (const d of [...DECOR].sort((a, b) => a.y - b.y)) {
       const x = d.x * W;
       const y = d.y * H;
       if (!this.owned.has(d.id)) {
@@ -286,6 +379,8 @@ export class HomeView {
         g.fillText('+', x, y - u * 0.14);
         continue;
       }
+      // The kite and the balloon are drawn live, so they can drift.
+      if (d.sky && d.id !== 'rainbow') continue;
       paintDecor(g, d.id, x, y, u);
     }
     return c;
@@ -331,14 +426,6 @@ export function paintBlades(g: CanvasRenderingContext2D, x: number, y: number, r
   g.fill();
   g.stroke();
   g.restore();
-}
-
-function heart(ctx: CanvasRenderingContext2D, x: number, y: number, s: number): void {
-  ctx.beginPath();
-  ctx.moveTo(x, y + s * 0.9);
-  ctx.bezierCurveTo(x - s * 1.6, y - s * 0.2, x - s * 0.6, y - s * 1.4, x, y - s * 0.4);
-  ctx.bezierCurveTo(x + s * 0.6, y - s * 1.4, x + s * 1.6, y - s * 0.2, x, y + s * 0.9);
-  ctx.fill();
 }
 
 /** Draws one decoration standing on (x, y). `u` is the scene unit. Also used for shop previews. */
@@ -541,6 +628,288 @@ export function paintDecor(g: CanvasRenderingContext2D, id: string, x: number, y
       g.rect(x - u * 0.34, y - u * 0.38, u * 0.16, u * 0.14);
       fill('#F6CF4E');
       break;
+    case 'sunflowers':
+      for (const [dx, tall, s] of [
+        [-0.22, 0.6, 0.85],
+        [0.02, 0.8, 1],
+        [0.24, 0.52, 0.8],
+      ]) {
+        const fx = x + dx * u;
+        const fy = y - tall * u;
+        g.strokeStyle = '#5E9A48';
+        g.lineWidth = Math.max(1.5, u * 0.045);
+        g.beginPath();
+        g.moveTo(fx, y);
+        g.lineTo(fx, fy);
+        g.stroke();
+        g.fillStyle = '#7FA36B';
+        g.beginPath();
+        g.ellipse(fx + u * 0.07, y - tall * u * 0.42, u * 0.08, u * 0.035, -0.5, 0, Math.PI * 2);
+        g.fill();
+        g.strokeStyle = INK;
+        g.lineWidth = Math.max(1.5, u * 0.035);
+        g.beginPath();
+        for (let k = 0; k < 10; k++) {
+          const a = (k / 10) * Math.PI * 2;
+          const px = fx + Math.cos(a) * u * 0.1 * s;
+          const py = fy + Math.sin(a) * u * 0.1 * s;
+          g.moveTo(px + Math.cos(a) * u * 0.06 * s, py + Math.sin(a) * u * 0.06 * s);
+          g.ellipse(px, py, u * 0.06 * s, u * 0.032 * s, a, 0, Math.PI * 2);
+        }
+        fill('#F6CF4E');
+        g.beginPath();
+        g.arc(fx, fy, u * 0.075 * s, 0, Math.PI * 2);
+        fill('#9C6B47');
+      }
+      break;
+    case 'picnic': {
+      const cloth = () => {
+        g.beginPath();
+        g.moveTo(x - u * 0.62, y);
+        g.lineTo(x - u * 0.42, y - u * 0.3);
+        g.lineTo(x + u * 0.62, y - u * 0.3);
+        g.lineTo(x + u * 0.42, y);
+        g.closePath();
+      };
+      cloth();
+      g.fillStyle = '#FBF8EC';
+      g.fill();
+      g.save();
+      g.clip();
+      g.fillStyle = 'rgba(201, 84, 108, 0.5)';
+      for (let i = -5; i <= 5; i++) {
+        g.beginPath();
+        const bx = x + i * u * 0.15;
+        g.moveTo(bx - u * 0.04, y);
+        g.lineTo(bx - u * 0.04 + u * 0.2, y - u * 0.3);
+        g.lineTo(bx + u * 0.04 + u * 0.2, y - u * 0.3);
+        g.lineTo(bx + u * 0.04, y);
+        g.fill();
+      }
+      for (const fy of [0.07, 0.19]) g.fillRect(x - u * 0.7, y - u * (fy + 0.035), u * 1.4, u * 0.07);
+      g.restore();
+      cloth();
+      g.stroke();
+      // A basket and an apple.
+      g.beginPath();
+      g.arc(x + u * 0.2, y - u * 0.34, u * 0.11, Math.PI, 0);
+      g.stroke();
+      g.beginPath();
+      g.roundRect(x + u * 0.05, y - u * 0.36, u * 0.3, u * 0.18, u * 0.04);
+      fill('#D9A06E');
+      g.beginPath();
+      g.arc(x - u * 0.18, y - u * 0.15, u * 0.055, 0, Math.PI * 2);
+      fill('#D9506E');
+      break;
+    }
+    case 'birdhouse':
+      g.beginPath();
+      g.roundRect(x - u * 0.04, y - u * 0.62, u * 0.08, u * 0.62, u * 0.02);
+      fill('#9C6B47');
+      g.beginPath();
+      g.roundRect(x - u * 0.17, y - u * 0.9, u * 0.34, u * 0.3, u * 0.03);
+      fill('#86A9D8');
+      g.beginPath();
+      g.moveTo(x - u * 0.24, y - u * 0.86);
+      g.lineTo(x, y - u * 1.08);
+      g.lineTo(x + u * 0.24, y - u * 0.86);
+      g.closePath();
+      fill('#C9546C');
+      g.beginPath();
+      g.arc(x, y - u * 0.77, u * 0.055, 0, Math.PI * 2);
+      fill(INK);
+      g.beginPath();
+      g.moveTo(x - u * 0.07, y - u * 0.66);
+      g.lineTo(x + u * 0.07, y - u * 0.66);
+      g.stroke();
+      break;
+    case 'pumpkins':
+      for (const [dx, s] of [
+        [-0.28, 0.8],
+        [0.02, 1],
+        [0.3, 0.7],
+      ]) {
+        const px = x + dx * u;
+        const r = u * 0.18 * s;
+        g.beginPath();
+        g.ellipse(px, y - r * 0.85, r * 1.15, r * 0.85, 0, 0, Math.PI * 2);
+        fill('#EC8A4B');
+        g.beginPath();
+        g.ellipse(px, y - r * 0.85, r * 0.45, r * 0.85, 0, 0, Math.PI * 2);
+        g.stroke();
+        g.strokeStyle = '#5E9A48';
+        g.lineWidth = Math.max(2, u * 0.05);
+        g.beginPath();
+        g.moveTo(px, y - r * 1.65);
+        g.quadraticCurveTo(px + r * 0.1, y - r * 2.05, px + r * 0.32, y - r * 2.1);
+        g.stroke();
+        g.strokeStyle = INK;
+        g.lineWidth = Math.max(1.5, u * 0.035);
+      }
+      break;
+    case 'well': {
+      for (const s of [-1, 1]) {
+        g.beginPath();
+        g.roundRect(x + s * u * 0.26 - u * 0.035, y - u * 0.78, u * 0.07, u * 0.6, u * 0.02);
+        fill('#9C6B47');
+      }
+      g.beginPath();
+      g.moveTo(x - u * 0.4, y - u * 0.72);
+      g.lineTo(x, y - u * 0.98);
+      g.lineTo(x + u * 0.4, y - u * 0.72);
+      g.closePath();
+      fill('#C9546C');
+      g.beginPath();
+      g.moveTo(x, y - u * 0.74);
+      g.lineTo(x, y - u * 0.5);
+      g.stroke();
+      g.beginPath();
+      g.moveTo(x - u * 0.07, y - u * 0.5);
+      g.lineTo(x + u * 0.07, y - u * 0.5);
+      g.lineTo(x + u * 0.055, y - u * 0.38);
+      g.lineTo(x - u * 0.055, y - u * 0.38);
+      g.closePath();
+      fill('#D9A06E');
+      g.beginPath();
+      g.roundRect(x - u * 0.34, y - u * 0.3, u * 0.68, u * 0.3, u * 0.06);
+      fill('#C9C4B6');
+      g.strokeStyle = 'rgba(46, 58, 75, 0.35)';
+      g.beginPath();
+      g.moveTo(x - u * 0.34, y - u * 0.15);
+      g.lineTo(x + u * 0.34, y - u * 0.15);
+      for (const sx of [-0.15, 0.1]) {
+        g.moveTo(x + sx * u, y - u * 0.29);
+        g.lineTo(x + sx * u, y - u * 0.15);
+      }
+      for (const sx of [-0.02, 0.22]) {
+        g.moveTo(x + sx * u, y - u * 0.15);
+        g.lineTo(x + sx * u, y - u * 0.01);
+      }
+      g.stroke();
+      g.strokeStyle = INK;
+      g.beginPath();
+      g.ellipse(x, y - u * 0.3, u * 0.36, u * 0.06, 0, 0, Math.PI * 2);
+      fill('#B5AFA0');
+      break;
+    }
+    case 'scarecrow': {
+      g.beginPath();
+      g.roundRect(x - u * 0.035, y - u * 0.8, u * 0.07, u * 0.8, u * 0.02);
+      fill('#9C6B47');
+      g.strokeStyle = '#E2BE5E';
+      g.lineWidth = Math.max(1.5, u * 0.03);
+      g.beginPath();
+      for (const s of [-1, 1])
+        for (let k = -1; k <= 1; k++) {
+          g.moveTo(x + s * u * 0.4, y - u * 0.63);
+          g.lineTo(x + s * u * 0.5, y - u * 0.63 + k * u * 0.05);
+        }
+      g.stroke();
+      g.strokeStyle = INK;
+      g.lineWidth = Math.max(1.5, u * 0.035);
+      g.beginPath();
+      g.roundRect(x - u * 0.42, y - u * 0.68, u * 0.84, u * 0.1, u * 0.04);
+      fill('#86A9D8');
+      g.beginPath();
+      g.roundRect(x - u * 0.17, y - u * 0.7, u * 0.34, u * 0.38, u * 0.06);
+      fill('#86A9D8');
+      g.beginPath();
+      g.rect(x - u * 0.1, y - u * 0.52, u * 0.1, u * 0.1);
+      fill('#F3A6BC');
+      g.beginPath();
+      g.arc(x, y - u * 0.84, u * 0.14, 0, Math.PI * 2);
+      fill('#E7CFB4');
+      g.fillStyle = INK;
+      g.beginPath();
+      g.arc(x - u * 0.05, y - u * 0.86, u * 0.018, 0, Math.PI * 2);
+      g.arc(x + u * 0.05, y - u * 0.86, u * 0.018, 0, Math.PI * 2);
+      g.fill();
+      g.beginPath();
+      g.arc(x, y - u * 0.83, u * 0.05, 0.2 * Math.PI, 0.8 * Math.PI);
+      g.stroke();
+      g.beginPath();
+      g.roundRect(x - u * 0.12, y - u * 1.1, u * 0.24, u * 0.16, [u * 0.07, u * 0.07, 0, 0]);
+      fill('#E9C46A');
+      g.beginPath();
+      g.ellipse(x, y - u * 0.95, u * 0.25, u * 0.05, 0, 0, Math.PI * 2);
+      fill('#E9C46A');
+      break;
+    }
+    // Sky things are centered on (x, y) rather than standing on it.
+    case 'kite': {
+      g.beginPath();
+      g.moveTo(x, y + u * 0.3);
+      g.bezierCurveTo(x - u * 0.12, y + u * 0.5, x + u * 0.12, y + u * 0.62, x - u * 0.02, y + u * 0.82);
+      g.stroke();
+      for (const [k, col] of [
+        [0.48, '#F6CF4E'],
+        [0.66, '#86A9D8'],
+      ] as [number, string][]) {
+        const bx = x + Math.sin(k * 9) * u * 0.05;
+        const by = y + k * u;
+        g.beginPath();
+        g.moveTo(bx, by);
+        g.lineTo(bx - u * 0.07, by - u * 0.04);
+        g.lineTo(bx - u * 0.07, by + u * 0.04);
+        g.closePath();
+        g.moveTo(bx, by);
+        g.lineTo(bx + u * 0.07, by - u * 0.04);
+        g.lineTo(bx + u * 0.07, by + u * 0.04);
+        g.closePath();
+        fill(col);
+      }
+      g.beginPath();
+      g.moveTo(x, y - u * 0.32);
+      g.lineTo(x + u * 0.22, y);
+      g.lineTo(x, y + u * 0.3);
+      g.lineTo(x - u * 0.22, y);
+      g.closePath();
+      fill('#F3A6BC');
+      g.beginPath();
+      g.moveTo(x, y - u * 0.32);
+      g.lineTo(x, y + u * 0.3);
+      g.moveTo(x - u * 0.22, y);
+      g.lineTo(x + u * 0.22, y);
+      g.stroke();
+      break;
+    }
+    case 'balloon': {
+      const envelope = () => {
+        g.beginPath();
+        g.moveTo(x, y + u * 0.16);
+        g.bezierCurveTo(x - u * 0.44, y - u * 0.06, x - u * 0.4, y - u * 0.62, x, y - u * 0.62);
+        g.bezierCurveTo(x + u * 0.4, y - u * 0.62, x + u * 0.44, y - u * 0.06, x, y + u * 0.16);
+        g.closePath();
+      };
+      g.beginPath();
+      g.moveTo(x - u * 0.13, y + u * 0.08);
+      g.lineTo(x - u * 0.08, y + u * 0.3);
+      g.moveTo(x + u * 0.13, y + u * 0.08);
+      g.lineTo(x + u * 0.08, y + u * 0.3);
+      g.stroke();
+      envelope();
+      g.fillStyle = '#F6CF4E';
+      g.fill();
+      g.save();
+      g.clip();
+      g.fillStyle = '#C9546C';
+      g.beginPath();
+      g.ellipse(x, y - u * 0.22, u * 0.12, u * 0.46, 0, 0, Math.PI * 2);
+      g.fill();
+      g.fillStyle = '#86A9D8';
+      for (const s of [-1, 1]) {
+        g.beginPath();
+        g.ellipse(x + s * u * 0.33, y - u * 0.22, u * 0.07, u * 0.46, 0, 0, Math.PI * 2);
+        g.fill();
+      }
+      g.restore();
+      envelope();
+      g.stroke();
+      g.beginPath();
+      g.roundRect(x - u * 0.1, y + u * 0.28, u * 0.2, u * 0.14, u * 0.03);
+      fill('#C98B5B');
+      break;
+    }
   }
   g.restore();
 }
