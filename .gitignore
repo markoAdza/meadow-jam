@@ -6,3 +6,4 @@ playwright-report
 e2e/screens
 *.log
 .DS_Store
+.scratch/

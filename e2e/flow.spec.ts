@@ -85,11 +85,11 @@ test('full flow with screenshots', async ({ page }) => {
   await page.getByRole('button', { name: 'Continue' }).click();
   await page.waitForTimeout(800);
 
-  // Levels 2–4: blocking, matching, turning around.
+  // Levels 2–4: blocking, matching, facing.
   for (const L of [2, 3, 4]) {
     expect((await state(page)).level).toBe(L);
     await dismissDialogs(page);
-    if (L === 4) await shot(page, '06-level4-turn');
+    if (L === 4) await shot(page, '06-level4-facing');
     await playLevel(page, 90);
     await page.getByRole('button', { name: `Play level ${L + 1}` }).click();
     await page.waitForTimeout(700);
@@ -141,7 +141,7 @@ test('full flow with screenshots', async ({ page }) => {
       if (g.s.status !== 'play') return null;
       const occ = g.occupancy();
       const need = new Set(g.s.queue.slice(g.s.qi, g.s.qi + 6));
-      const free = g.def.parents.filter((p: any) => g.s.inJam[p.id] && !g.asleep(p.id) && occ.pathClear(p, g.s.dirs[p.id]));
+      const free = g.def.parents.filter((p: any) => g.s.inJam[p.id] && !g.asleep(p.id) && occ.pathClear(p, p.dir));
       const bad = free.find((p: any) => !need.has(p.species)) ?? free[0] ?? g.def.parents.find((p: any) => g.s.inJam[p.id] && !g.asleep(p.id));
       return bad ? bad.id : null;
     });
@@ -162,7 +162,30 @@ test('full flow with screenshots', async ({ page }) => {
   await page.evaluate(() => {
     const app = (window as any).__meadow;
     app.sheets.close();
-    app.debug({ acorns: 1840, owned: { hats: ['flower', 'bow'], themes: ['spring', 'autumn'], decor: ['flowers', 'pond', 'bench', 'swing', 'windmill', 'cottage'] }, hat: 'bow' });
+    const look = (o: any) => ({ hat: null, neck: null, face: null, cart: null, tag: null, name: '', trail: 'hearts', ...o });
+    app.debug({
+      acorns: 1840,
+      owned: {
+        hats: ['flower', 'bow', 'straw', 'beret', 'party'],
+        neck: ['scarf', 'bowtie', 'bell'],
+        face: ['freckles', 'round', 'sunnies'],
+        cart: ['dots', 'stripes', 'gingham', 'stars'],
+        tags: ['paper', 'heart', 'flower'],
+        trails: ['hearts', 'petals', 'bubbles'],
+        themes: ['spring', 'autumn'],
+        decor: ['flowers', 'pond', 'bench', 'swing', 'sunflowers', 'windmill', 'cottage', 'kite'],
+      },
+      looks: [
+        look({ hat: 'straw', neck: 'scarf', cart: 'gingham', tag: 'heart', name: 'Puddles' }),
+        look({ hat: 'bow', neck: 'bell', face: 'freckles', cart: 'dots', tag: 'flower', name: 'Clover', trail: 'petals' }),
+        look({ hat: 'beret', face: 'round', cart: 'stripes', tag: 'paper', name: 'Mittens' }),
+        look({ neck: 'bowtie', cart: 'dots' }),
+        look({ hat: 'party', face: 'sunnies', cart: 'stars', tag: 'heart', name: 'Pickle', trail: 'bubbles' }),
+        look({ hat: 'flower', neck: 'scarf' }),
+        look({}),
+        look({}),
+      ],
+    });
     app.p.stats.levelsWon = 26;
     app.p.stats.babies = 640;
     app.p.stats.rescued = [140, 120, 100, 80, 60, 50, 40, 0];
@@ -179,9 +202,23 @@ test('full flow with screenshots', async ({ page }) => {
   await page.waitForTimeout(500);
   await shot(page, '18-achievement-collected');
 
-  await page.evaluate(() => (window as any).__meadow.openShop('hats'));
+  await page.evaluate(() => (window as any).__meadow.openShop('dress'));
   await page.waitForTimeout(600);
-  await shot(page, '19-shop-hats');
+  await shot(page, '19-shop-dress');
+  // Dress the bunnies in something new, then name a family.
+  await page.evaluate(() => (window as any).__meadow.openDressUp(1, 'neck'));
+  await page.waitForTimeout(400);
+  await page.locator('#sheets').getByRole('button', { name: /Knit scarf/ }).click();
+  await page.waitForTimeout(300);
+  await expect.poll(() => page.evaluate(() => (window as any).__meadow.p.looks[1].neck)).toBe('scarf');
+  await page.evaluate(() => (window as any).__meadow.openDressUp(3, 'tag'));
+  await page.waitForTimeout(400);
+  await page.locator('#sheets').getByRole('button', { name: /Paper tag/ }).click();
+  await page.waitForTimeout(300);
+  await page.locator('.name-input').fill('Rusty and co');
+  await page.waitForTimeout(300);
+  await expect.poll(() => page.evaluate(() => (window as any).__meadow.p.looks[3].name)).toBe('Rusty and co');
+  await shot(page, '19b-dress-name');
   await page.evaluate(() => (window as any).__meadow.openShop('decor'));
   await page.waitForTimeout(600);
   await shot(page, '20-shop-home');
@@ -202,6 +239,32 @@ test('full flow with screenshots', async ({ page }) => {
   await dismissDialogs(page);
   await page.waitForTimeout(400);
   await shot(page, '23-night');
+
+  // Every family in its own look on the board, with decorations beside the clearing.
+  await page.evaluate(() => (window as any).__meadow.debug({ theme: 'spring' }));
+  await jumpTo(page, 34);
+  await dismissDialogs(page);
+  await page.waitForTimeout(400);
+  await shot(page, '24-board-dressed');
+
+  // A full family walking home together, mid-walk.
+  const walking = await page.evaluate(async () => {
+    const app = (window as any).__meadow;
+    const v = app.view;
+    for (let i = 0; i < 60; i++) {
+      const before = v.pv.filter((x: any) => x.leaveAt > 0).length;
+      if (!app.autoStep()) return false;
+      if (v.pv.filter((x: any) => x.leaveAt > 0).length > before) {
+        const pv = v.pv.filter((x: any) => x.leaveAt > 0).pop();
+        await new Promise((r) => setTimeout(r, Math.max(0, (pv.leaveAt - performance.now() / 1000 + 0.32) * 1000)));
+        return true;
+      }
+      await new Promise((r) => setTimeout(r, 450));
+    }
+    return false;
+  });
+  expect(walking).toBe(true);
+  await shot(page, '25-walk-home');
 
   expect(errors).toEqual([]);
 });
