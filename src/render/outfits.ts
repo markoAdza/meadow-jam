@@ -659,7 +659,7 @@ export function paintCartPattern(g: G, style: string | null, x: number, y: numbe
   switch (style) {
     case 'stripes': {
       g.strokeStyle = look.body;
-      g.globalAlpha = 0.5;
+      g.globalAlpha *= 0.5;
       g.lineWidth = u * 0.14;
       const step = u * 0.36;
       g.beginPath();
@@ -679,7 +679,7 @@ export function paintCartPattern(g: G, style: string | null, x: number, y: numbe
     case 'gingham': {
       const step = u * 0.28;
       g.fillStyle = look.body;
-      g.globalAlpha = 0.28;
+      g.globalAlpha *= 0.28;
       for (let xx = x; xx < x + w; xx += step * 2) g.fillRect(xx, y, step, h);
       for (let yy = y; yy < y + h; yy += step * 2) g.fillRect(x, yy, w, step);
       break;
@@ -693,7 +693,7 @@ export function paintCartPattern(g: G, style: string | null, x: number, y: numbe
     case 'stars': {
       const step = u * 0.42;
       g.fillStyle = look.body;
-      g.globalAlpha = 0.9;
+      g.globalAlpha *= 0.9;
       for (let yy = y + step * 0.45, row = 0; yy < y + h; yy += step, row++)
         for (let xx = x + step * (row % 2 ? 0.7 : 0.25); xx < x + w; xx += step) {
           starPath(g, xx, yy, u * 0.1);
@@ -704,7 +704,7 @@ export function paintCartPattern(g: G, style: string | null, x: number, y: numbe
     case 'hearts': {
       const step = u * 0.42;
       g.fillStyle = look.accent;
-      g.globalAlpha = 0.8;
+      g.globalAlpha *= 0.8;
       for (let yy = y + step * 0.5, row = 0; yy < y + h; yy += step, row++)
         for (let xx = x + step * (row % 2 ? 0.7 : 0.25); xx < x + w; xx += step) {
           heartPath(g, xx, yy, u * 0.07);

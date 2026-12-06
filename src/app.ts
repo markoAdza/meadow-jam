@@ -132,6 +132,7 @@ export class App {
     $('#home').classList.toggle('is-active', which === 'home');
     $('#play').classList.toggle('is-active', which === 'play');
     this.home.show(which === 'home');
+    this.view.setActive(which === 'play');
     if (which === 'home') this.renderHome();
   }
 
@@ -203,7 +204,7 @@ export class App {
     this.p.game = this.game.toData();
     this.save();
     this.show('play');
-    this.view.setGame(this.game, this.p.theme, this.p.looks[0].hat);
+    this.view.setGame(this.game, this.p.theme, this.p.looks, this.p.owned.decor);
     // Tutorial levels keep room under the meadow for the coach's tip.
     this.view.setBottomInset(COACH[level] ? 78 : 0);
     $('#play').style.background = themeLook(this.p.theme).bgTop;
@@ -773,10 +774,12 @@ export class App {
               if (owned) {
                 equipAll(p, 'hat', hat.id);
                 sfx.toggle(true);
+                this.view.refresh(undefined, p.looks);
                 refresh();
               } else if (hat.price !== null && hat.id) {
                 const res = buyItem(p, 'hat', hat.id);
                 if (res === 'ok') equipAll(p, 'hat', hat.id);
+                if (res === 'ok') this.view.refresh(undefined, p.looks);
                 buyMsg(res, hat.name);
                 refresh();
               }
@@ -840,7 +843,9 @@ export class App {
               class: `tile${owned ? ' is-on' : ''}${focus === d.id ? ' is-focus' : ''}`,
               onclick: () => {
                 if (owned || d.price === null) return;
-                buyMsg(buyItem(p, 'decor', d.id), d.name);
+                const res = buyItem(p, 'decor', d.id);
+                buyMsg(res, d.name);
+                if (res === 'ok') this.view.refresh(undefined, undefined, p.owned.decor);
                 refresh();
               },
             },

@@ -306,27 +306,31 @@ export class HomeView {
   }
 
   private blades(x: number, y: number, r: number, a: number): void {
-    const g = this.ctx;
-    g.save();
-    g.translate(x, y);
-    g.rotate(a);
-    g.strokeStyle = INK;
-    g.lineWidth = 1.5;
-    for (let i = 0; i < 4; i++) {
-      g.rotate(Math.PI / 2);
-      g.beginPath();
-      g.roundRect(-r * 0.09, -r, r * 0.18, r * 0.82, r * 0.05);
-      g.fillStyle = '#FBF8EC';
-      g.fill();
-      g.stroke();
-    }
+    paintBlades(this.ctx, x, y, r, a);
+  }
+}
+
+/** Windmill sails around (x, y), turned by `a` radians. Also drawn small beside the play board. */
+export function paintBlades(g: CanvasRenderingContext2D, x: number, y: number, r: number, a: number): void {
+  g.save();
+  g.translate(x, y);
+  g.rotate(a);
+  g.strokeStyle = INK;
+  g.lineWidth = Math.max(1, Math.min(1.5, r * 0.08));
+  for (let i = 0; i < 4; i++) {
+    g.rotate(Math.PI / 2);
     g.beginPath();
-    g.arc(0, 0, r * 0.1, 0, Math.PI * 2);
-    g.fillStyle = '#9C6B47';
+    g.roundRect(-r * 0.09, -r, r * 0.18, r * 0.82, r * 0.05);
+    g.fillStyle = '#FBF8EC';
     g.fill();
     g.stroke();
-    g.restore();
   }
+  g.beginPath();
+  g.arc(0, 0, r * 0.1, 0, Math.PI * 2);
+  g.fillStyle = '#9C6B47';
+  g.fill();
+  g.stroke();
+  g.restore();
 }
 
 function heart(ctx: CanvasRenderingContext2D, x: number, y: number, s: number): void {
