@@ -3,9 +3,10 @@
 A cozy jam puzzle with animal families.
 - Parents pulling carts are jammed in a meadow. Tap one and, if its way is clear, it walks out to a waiting spot. If it's blocked, it bumps and turns around.
 - Babies wait in a line, and the front baby hops into a parked parent of its own species. A full cart walks home.
-- Levels are endless and numbered. Every 5th level from 10 is a "hard" level.
+- Levels are endless and numbered. Every 5th level from 10 is a "hard" level, and every 10th is "very hard" (all but impossible, by request).
 - There are no helpers and no undo. If every waiting spot fills up she's stuck and starts the level over.
-- From level 100 (`TOUGH_FROM`) the meadow is tough by request: 4 waiting spots, and 3 on hard levels. Every 20th level is "very hard": 3 spots, none to spare. Levels before 100 have 5 spots.
+- From level 100 (`TOUGH_FROM`) the meadow is tough by request: 4 waiting spots, and 3 on hard levels. Levels before 100 have 5 spots.
+- Very hard levels (every 10th from 10, `veryHardParams`) have 3 spots and none to spare, a big packed meadow, and no hidden parents or bushes (pure planning). New mechanics are never introduced on them.
 
 It's a personal gift, played on an iPhone as a home-screen PWA served from GitHub Pages. It's the sister game of Mellow (`../mellow-blocks`).
 Calm, warm and storybook-like. Never loud or busy.
@@ -44,7 +45,8 @@ How the generator works:
 - Frozen parents thaw when a neighbor walks out, so only parents with a neighbor earlier in the plan are frozen.
 - Replay the plan through the real rules as a final check. **Every level is winnable by construction.**
 - Build several drafts and keep the one a stand-in player fails closest to the level's target rate: the naive player before 100, the careful one from 100.
-  - Measured (100–200): the careful player fails ~15% of breathers, ~50% of normal levels, ~65% of hard and ~85% of very hard ones.
+  - Very hard levels use the careful player at any level, aim for it never winning, and look through more drafts.
+  - Measured (100–200): the careful player fails ~15% of breathers, ~50% of normal levels and ~65% of hard ones. It fails ~99% of very hard levels (10–300).
   - Generation costs ~100ms a level on desktop, so the app prefetches the next level (`prefetch`).
 
 The rest of `src/`:

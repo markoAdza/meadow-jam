@@ -33,7 +33,7 @@ describe('winning a level', () => {
 
   it('pays double on hard levels and triple on very hard ones', () => {
     const p = defaultProfile();
-    const r = applyWin(p, winLevel(10), '2026-12-06');
+    const r = applyWin(p, winLevel(15), '2026-12-06');
     expect(r.reward.hard).toBe(r.reward.base);
     expect(p.stats.hardWon).toBe(1);
     const v = applyWin(p, winLevel(120), '2026-12-06');

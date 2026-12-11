@@ -16,7 +16,8 @@
  * 6. Replay the plan through the real rules as a final check, and count its taps.
  * 7. Build several such drafts and keep the one a stand-in player (difficulty.ts) fails closest to
  *    as often as the level's target. Before level 100 that's the naive player; from 100 it's the
- *    careful one, since the naive player loses nearly everything there.
+ *    careful one, since the naive player loses nearly everything there. Very hard levels (every 10th)
+ *    look through more drafts for one the careful player never wins.
  */
 import { carefulPlay, countDecoys, fixedPeel, naivePlay } from './difficulty';
 import { Game, parentNeighbors, type LevelDef } from './game';
@@ -45,7 +46,10 @@ export function generateLevel(level: number): LevelDef {
   let pick: { def: LevelDef; miss: number } | null = null;
   let fallback: Draft | null = null;
   let valid = 0;
-  for (let attempt = 0; attempt < 100; attempt++) {
+  // Very hard levels look harder for a draft the careful player never wins.
+  const drafts = careful ? (params.veryHard ? VERY_HARD_DRAFTS : CAREFUL_DRAFTS) : 10;
+  const runs = params.veryHard ? VERY_HARD_RUNS : CAREFUL_RUNS;
+  for (let attempt = 0; attempt < (params.veryHard ? 240 : 100); attempt++) {
     const d = tryBuild(params, rng, speciesSet);
     if (!d) continue;
     if (!d.ok) {
@@ -54,9 +58,9 @@ export function generateLevel(level: number): LevelDef {
     }
     valid++;
     const miss: number =
-      target <= 0 ? 0 : careful ? carefulMiss(d.def, target, pick?.miss ?? Infinity) : Math.abs(naiveFailRate(d.def) - target);
+      target <= 0 ? 0 : careful ? carefulMiss(d.def, target, pick?.miss ?? Infinity, runs) : Math.abs(naiveFailRate(d.def) - target);
     if (!pick || miss < pick.miss) pick = { def: d.def, miss };
-    if (pick.miss < 0.09 || valid >= (careful ? CAREFUL_DRAFTS : 10)) break;
+    if (pick.miss < (params.veryHard ? 0.5 / runs : 0.09) || valid >= drafts) break;
   }
   const def = pick?.def ?? fallback?.def;
   if (!def) throw new Error(`Could not build level ${level}`);
@@ -83,21 +87,23 @@ export function carefulFailRate(def: LevelDef, runs = CAREFUL_RUNS): number {
 
 const CAREFUL_RUNS = 8;
 const CAREFUL_DRAFTS = 16;
+const VERY_HARD_RUNS = 16;
+const VERY_HARD_DRAFTS = 60;
 const carefulSeed = (def: LevelDef, k: number) => def.level * 6151 + k * 92821;
 
 /**
  * |careful fail rate − target|, the same as `carefulFailRate` would give. It stops early with
  * Infinity once the remaining runs can't bring the miss under `beat`, so losing drafts cost less.
  */
-function carefulMiss(def: LevelDef, target: number, beat: number): number {
+function carefulMiss(def: LevelDef, target: number, beat: number, runs = CAREFUL_RUNS): number {
   let fails = 0;
-  for (let k = 0; k < CAREFUL_RUNS; k++) {
+  for (let k = 0; k < runs; k++) {
     if (!carefulPlay(def, carefulSeed(def, k))) fails++;
-    const left = CAREFUL_RUNS - k - 1;
-    const best = Math.max(0, target - (fails + left) / CAREFUL_RUNS, fails / CAREFUL_RUNS - target);
+    const left = runs - k - 1;
+    const best = Math.max(0, target - (fails + left) / runs, fails / runs - target);
     if (best >= beat) return Infinity;
   }
-  return Math.abs(fails / CAREFUL_RUNS - target);
+  return Math.abs(fails / runs - target);
 }
 
 function pickSpecies(p: LevelParams, rng: Rng): number[] {

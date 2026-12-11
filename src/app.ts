@@ -44,7 +44,7 @@ const INTRO: Record<Mechanic, { title: string; text: string } | null> = {
 /** One-time cards keyed in `seen`, beyond the mechanic intros. */
 const VERY_HARD_CARD = {
   title: 'Very hard level',
-  text: 'Three spots and not one to spare. Every parent you send out has to be needed. Find the one right order. Very hard levels pay triple acorns.',
+  text: 'Every tenth level is very hard. Three spots and not one to spare, so every parent you send out has to be needed. Find the one right order, and take as many tries as you need. Very hard levels pay triple acorns.',
 };
 
 const COACH: Record<number, string> = {

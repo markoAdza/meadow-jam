@@ -87,7 +87,7 @@ describe('generator', () => {
       const d = generateLevel(L);
       parts.push(JSON.stringify([d.w, d.h, d.rocks, d.parents.map((p) => [p.species, p.x, p.y, p.axis, p.len, p.dir, p.sleep ?? 0, p.ice ? 1 : 0, p.hidden ? 1 : 0]), d.queue, d.bush]));
     }
-    expect(hashString(parts.join('|'))).toBe(1162516894);
+    expect(hashString(parts.join('|'))).toBe(2882775740);
   });
 
   it('the tough meadow: 4 waiting spots, 3 on hard levels, no guessing on very hard ones', { timeout: 60_000 }, () => {
@@ -103,6 +103,7 @@ describe('generator', () => {
       }
     }
     expect(tierOf(100)).toBe('veryHard');
+    expect(tierOf(110)).toBe('veryHard');
     expect(tierOf(105)).toBe('hard');
     expect(tierOf(112)).toBe('breather');
     expect(tierOf(101)).toBe('normal');
@@ -174,9 +175,24 @@ describe('difficulty curve', () => {
     expect(hard).toBeGreaterThan(normal);
     expect(veryHard).toBeGreaterThan(hard);
     expect(breather).toBeLessThan(normal);
-    // Before the tough meadow the careful player almost always wins.
-    expect(carefulFail(range(80, 99), 4)).toBeLessThanOrEqual(0.15);
+    // Before the tough meadow the careful player almost always wins, except on very hard levels.
+    expect(carefulFail(range(80, 99).filter((L) => !isVeryHardLevel(L)), 4)).toBeLessThanOrEqual(0.15);
     expect(naiveFail(100, 200, 4)).toBeGreaterThanOrEqual(0.55);
+  });
+
+  // Measured on 2026-12-11 (24 seeds a level, 10–300): the careful player loses ~99% of very hard levels.
+  it('every 10th level is very hard: 3 spots, no spare, and a careful player all but never wins', { timeout: 120_000 }, () => {
+    const veryHard = range(10, 300).filter((L) => L % 10 === 0);
+    for (const L of range(10, 300)) expect(isVeryHardLevel(L), `L${L}`).toBe(L % 10 === 0);
+    expect(isVeryHardLevel(5)).toBe(false);
+    for (const L of veryHard) {
+      const d = generateLevel(L);
+      expect(d.spots, `L${L}`).toBe(3);
+      expect(d.bush, `L${L}`).toEqual([]);
+      expect(d.parents.some((p) => p.hidden), `L${L}`).toBe(false);
+    }
+    expect(carefulFail(veryHard)).toBeGreaterThanOrEqual(0.9);
+    expect(carefulFail(range(10, 99).filter((L) => isHardLevel(L) && !isVeryHardLevel(L)), 4)).toBeLessThan(0.5);
   });
 
   it('meadows get deeper and hold more decoys as levels climb', { timeout: 60_000 }, () => {

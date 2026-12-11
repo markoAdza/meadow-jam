@@ -111,7 +111,7 @@ test('full flow with screenshots', async ({ page }) => {
   await page.waitForTimeout(1600);
   await shot(page, '08-level12-settled');
 
-  // First hard level: intro card, then the board.
+  // First very hard level (every 10th): intro card, then the board.
   await jumpTo(page, 10);
   await shot(page, '09-hard-intro');
   await dismissDialogs(page);

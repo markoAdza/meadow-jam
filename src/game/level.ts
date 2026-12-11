@@ -14,12 +14,17 @@ export const MECHANIC_START: Record<Mechanic, number> = {
   match: 3,
   facing: 4,
   rocks: 8,
-  hard: 10,
+  // Hard levels start at HARD_FROM, but level 10 is very hard: the first plain hard level teaches them.
+  hard: 15,
   hidden: 15,
   sleepy: 22,
-  bushes: 30,
-  ice: 40,
+  // Not 30 and 40: those are very hard levels, no place to meet something new.
+  bushes: 31,
+  ice: 41,
 };
+
+/** First hard level (every 5th from here). Every 10th from here is very hard. */
+export const HARD_FROM = 10;
 
 /** Waiting spots before the tough levels. */
 export const SPOTS = 5;
@@ -64,14 +69,16 @@ export interface LevelParams {
   targetCareful: number;
 }
 
-export const isHardLevel = (level: number) => level >= MECHANIC_START.hard && level % 5 === 0;
-export const isVeryHardLevel = (level: number) => level >= TOUGH_FROM && level % 20 === 0;
+export const isHardLevel = (level: number) => level >= HARD_FROM && level % 5 === 0;
+/** Every 10th level from 10: very hard. Built to be all but impossible, yet always winnable. */
+export const isVeryHardLevel = (level: number) => level >= HARD_FROM && level % 10 === 0;
 export const isBreather = (level: number) =>
   !isHardLevel(level) && (level >= TOUGH_FROM ? level % 14 === 0 : level > 7 && level % 7 === 0);
 export const tierOf = (level: number): Tier =>
   isVeryHardLevel(level) ? 'veryHard' : isHardLevel(level) ? 'hard' : isBreather(level) ? 'breather' : 'normal';
-/** Waiting spots on a level: 5 before the tough meadow, then 4, and 3 on hard levels. */
-export const spotsFor = (level: number) => (level < TOUGH_FROM ? SPOTS : isHardLevel(level) ? 3 : 4);
+/** Waiting spots on a level: 3 on very hard levels; else 5 before the tough meadow, then 4, and 3 on hard levels. */
+export const spotsFor = (level: number) =>
+  isVeryHardLevel(level) ? 3 : level < TOUGH_FROM ? SPOTS : isHardLevel(level) ? 3 : 4;
 
 /** Mechanics introduced exactly on `level`. */
 export function mechanicsIntroducedAt(level: number): Mechanic[] {
@@ -116,6 +123,7 @@ export function paramsFor(level: number): LevelParams {
     return t;
   }
 
+  if (isVeryHardLevel(L)) return veryHardParams(L);
   if (L >= TOUGH_FROM) return toughParams(L);
 
   const ramp = Math.min(L, 80); // the climb stops here
@@ -176,14 +184,12 @@ export function paramsFor(level: number): LevelParams {
  *  - normal:    4 spots, the plan keeps 3 families open (one spare spot).
  *  - breather:  4 spots, 2 open. Every 14th level.
  *  - hard:      3 spots, 2 open. Every 5th level. A single decoy parked fills the spare.
- *  - very hard: 3 spots, 3 open: no spare at all. Every 20th level. No hidden parents or bushes,
- *               so it is pure planning, never a guess.
+ * Very hard levels (every 10th) have their own recipe: see veryHardParams.
  */
 function toughParams(L: number): LevelParams {
   const t = Math.min(1, (L - TOUGH_FROM) / 100);
   const tier = tierOf(L);
-  const hard = tier === 'hard' || tier === 'veryHard';
-  const veryHard = tier === 'veryHard';
+  const hard = tier === 'hard';
   const breather = tier === 'breather';
   const [w, h] = L < 150 ? [8, 9] : [8, 10];
   const sizes: [number, number, number] = breather ? [3, 4, 3] : [2, 4, 5];
@@ -191,10 +197,10 @@ function toughParams(L: number): LevelParams {
   const density = breather ? 0.72 : 0.8 + 0.05 * t;
   const parents = Math.max(5, Math.round((density * w * h) / avgLen));
   const spots = spotsFor(L);
-  const window = veryHard ? 3 : hard ? 2 : breather ? 2 : 3;
+  const window = hard || breather ? 2 : 3;
   const maxDepth = breather ? 4 : 6 + Math.round(2 * t);
   const minDepth = breather ? 1 : 3;
-  const targetCareful = veryHard ? 0.85 + 0.1 * t : hard ? 0.65 + 0.2 * t : breather ? 0.2 : 0.45 + 0.2 * t;
+  const targetCareful = hard ? 0.65 + 0.2 * t : breather ? 0.2 : 0.45 + 0.2 * t;
   return {
     level: L,
     w,
@@ -207,17 +213,58 @@ function toughParams(L: number): LevelParams {
     maxDepth,
     rocks: clampInt(4 + 2 * t, 4, 6),
     hard,
-    veryHard,
+    veryHard: false,
     tier,
     spots,
     dig: breather ? 0.6 : 0.95,
-    decoys: breather ? 2 : hard && !veryHard ? 5 + Math.round(2 * t) : 4 + Math.round(2 * t),
-    hidden: veryHard ? 0 : breather ? 2 : 3 + Math.round(t),
+    decoys: breather ? 2 : hard ? 5 + Math.round(2 * t) : 4 + Math.round(2 * t),
+    hidden: breather ? 2 : 3 + Math.round(t),
     sleepy: breather ? 2 : 3 + Math.round(t),
-    bushes: veryHard ? 0 : breather ? 0.2 : 0.3 + 0.1 * t,
+    bushes: breather ? 0.2 : 0.3 + 0.1 * t,
     ice: breather ? 1 : 2 + Math.round(2 * t),
     breather,
     targetFail: 0,
     targetCareful,
+  };
+}
+
+/**
+ * Very hard: every 10th level from 10, at any point in the game. Meant to be all but impossible.
+ *  - 3 waiting spots and the plan keeps 3 families open, so there is no spare spot at all.
+ *  - A big, packed meadow, deep digging and lots of decoys parked by the edge.
+ *  - The generator keeps the draft a careful one-move-ahead player loses every time.
+ *  - No hidden parents or bushes: it is pure planning, never a guess, and always winnable.
+ * Uses only the mechanics she has already met (rocks, sleepy and ice when unlocked).
+ */
+function veryHardParams(L: number): LevelParams {
+  const t = Math.min(1, L / 200);
+  const [w, h] = L < 50 ? [7, 9] : L < 150 ? [8, 9] : [8, 10];
+  const sizes: [number, number, number] = [2, 4, 5];
+  const avgLen = (2 * sizes[0] + 3 * sizes[1] + 4 * sizes[2]) / (sizes[0] + sizes[1] + sizes[2]);
+  const density = 0.82 + 0.04 * t;
+  return {
+    level: L,
+    w,
+    h,
+    parents: Math.max(5, Math.round((density * w * h) / avgLen)),
+    species: 8,
+    sizes,
+    window: 3,
+    minDepth: 3,
+    maxDepth: 8,
+    rocks: clampInt(4 + 2 * t, 4, 6),
+    hard: true,
+    veryHard: true,
+    tier: 'veryHard',
+    spots: 3,
+    dig: 1,
+    decoys: 5 + Math.round(2 * t),
+    hidden: 0,
+    sleepy: has(L, 'sleepy') ? 3 + Math.round(t) : 0,
+    bushes: 0,
+    ice: has(L, 'ice') ? 2 + Math.round(2 * t) : 0,
+    breather: false,
+    targetFail: 0,
+    targetCareful: 1,
   };
 }
