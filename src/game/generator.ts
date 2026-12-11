@@ -10,14 +10,18 @@
  *    Parents never turn around, so this facing is for good.
  * 4. Write the baby line by playing the plan forward with at most `window` families waiting at once.
  *    Following the plan never needs more than `window` spots, so every level can be won.
- * 5. Replay the plan through the real rules as a final check, and count its taps.
- * 6. Build several such drafts and keep the one a "naive player" (difficulty.ts) fails closest to
- *    as often as the level's target. That target climbs with the level, so the curve is measured.
+ *    `window` may equal the spot count (very hard levels): the last spot always frees up in the
+ *    same tap that fills it, because the line only ever asks for families already out.
+ * 5. Freeze only parents with a neighbor that leaves earlier in the plan (that neighbor thaws them).
+ * 6. Replay the plan through the real rules as a final check, and count its taps.
+ * 7. Build several such drafts and keep the one a stand-in player (difficulty.ts) fails closest to
+ *    as often as the level's target. Before level 100 that's the naive player; from 100 it's the
+ *    careful one, since the naive player loses nearly everything there.
  */
-import { countDecoys, fixedPeel, naivePlay } from './difficulty';
-import { Game, type LevelDef } from './game';
+import { carefulPlay, countDecoys, fixedPeel, naivePlay } from './difficulty';
+import { Game, parentNeighbors, type LevelDef } from './game';
 import { Occupancy, dirsOf, type Cell, type Dir, type ParentDef } from './grid';
-import { SPOTS, mechanicsIntroducedAt, paramsFor, type LevelParams, type Mechanic } from './level';
+import { mechanicsIntroducedAt, paramsFor, type LevelParams, type Mechanic } from './level';
 import { Rng, hashString } from './rng';
 import { speciesIntroducedAt, unlockedSpecies } from './species';
 
@@ -35,8 +39,9 @@ export function generateLevel(level: number): LevelDef {
   const params = paramsFor(level);
   const rng = new Rng(hashString(`meadow-jam:${params.level}`));
   const speciesSet = pickSpecies(params, rng);
-  const target = params.targetFail;
-  // Among valid drafts, keep the one whose "naive player" fail rate is closest to this level's target.
+  const careful = params.targetCareful > 0;
+  const target = careful ? params.targetCareful : params.targetFail;
+  // Among valid drafts, keep the one whose stand-in player's fail rate is closest to this level's target.
   let pick: { def: LevelDef; miss: number } | null = null;
   let fallback: Draft | null = null;
   let valid = 0;
@@ -48,9 +53,10 @@ export function generateLevel(level: number): LevelDef {
       continue;
     }
     valid++;
-    const miss = target <= 0 ? 0 : Math.abs(naiveFailRate(d.def) - target);
+    const miss: number =
+      target <= 0 ? 0 : careful ? carefulMiss(d.def, target, pick?.miss ?? Infinity) : Math.abs(naiveFailRate(d.def) - target);
     if (!pick || miss < pick.miss) pick = { def: d.def, miss };
-    if (pick.miss < 0.09 || valid >= 10) break;
+    if (pick.miss < 0.09 || valid >= (careful ? CAREFUL_DRAFTS : 10)) break;
   }
   const def = pick?.def ?? fallback?.def;
   if (!def) throw new Error(`Could not build level ${level}`);
@@ -67,6 +73,32 @@ export function naiveFailRate(def: LevelDef, runs = NAIVE_RUNS): number {
 }
 
 const NAIVE_RUNS = 10;
+
+/** Share of a few seeded careful playthroughs that lose. Deterministic per level. */
+export function carefulFailRate(def: LevelDef, runs = CAREFUL_RUNS): number {
+  let fails = 0;
+  for (let k = 0; k < runs; k++) if (!carefulPlay(def, carefulSeed(def, k))) fails++;
+  return fails / runs;
+}
+
+const CAREFUL_RUNS = 8;
+const CAREFUL_DRAFTS = 16;
+const carefulSeed = (def: LevelDef, k: number) => def.level * 6151 + k * 92821;
+
+/**
+ * |careful fail rate − target|, the same as `carefulFailRate` would give. It stops early with
+ * Infinity once the remaining runs can't bring the miss under `beat`, so losing drafts cost less.
+ */
+function carefulMiss(def: LevelDef, target: number, beat: number): number {
+  let fails = 0;
+  for (let k = 0; k < CAREFUL_RUNS; k++) {
+    if (!carefulPlay(def, carefulSeed(def, k))) fails++;
+    const left = CAREFUL_RUNS - k - 1;
+    const best = Math.max(0, target - (fails + left) / CAREFUL_RUNS, fails / CAREFUL_RUNS - target);
+    if (best >= beat) return Infinity;
+  }
+  return Math.abs(fails / CAREFUL_RUNS - target);
+}
 
 function pickSpecies(p: LevelParams, rng: Rng): number[] {
   const fresh = speciesIntroducedAt(p.level);
@@ -179,7 +211,7 @@ function tryBuild(p: LevelParams, rng: Rng, speciesSet: number[]): Draft | null 
   if (speciesIntroducedAt(p.level).length && n > speciesSet.length) species[speciesSet.length] = speciesSet[0];
   rng.shuffle(species);
 
-  const window = Math.max(1, Math.min(SPOTS - 1, p.window));
+  const window = Math.max(1, Math.min(p.spots, p.window));
   // Decoys only trick her if their family isn't needed early by someone else: swap families so it isn't.
   if (p.decoys > 0) {
     const planIdx: number[] = [];
@@ -238,9 +270,13 @@ function tryBuild(p: LevelParams, rng: Rng, speciesSet: number[]): Draft | null 
   const sleepers = pool.filter((id) => departuresBefore[id] >= 1).slice(0, p.sleepy);
   for (const id of sleepers) parents[id].sleep = 1 + rng.int(Math.min(departuresBefore[id], 4));
   const rest = pool.filter((id) => !sleepers.includes(id));
-  const iced = rest.slice(0, p.ice);
+  // Frozen parents need a neighbor that walks out before their turn in the plan: that cracks the ice.
+  const planAt: number[] = [];
+  order.forEach((id, i) => (planAt[id] = i));
+  const near = p.ice > 0 ? parentNeighbors(parents) : [];
+  const iced = rest.filter((id) => near[id]?.some((nb) => planAt[nb] < planAt[id])).slice(0, p.ice);
   for (const id of iced) parents[id].ice = true;
-  const hidden = rest.slice(p.ice, p.ice + p.hidden);
+  const hidden = rest.filter((id) => !iced.includes(id)).slice(0, p.hidden);
   for (const id of hidden) parents[id].hidden = true;
 
   const bush: number[] = [];
@@ -254,10 +290,10 @@ function tryBuild(p: LevelParams, rng: Rng, speciesSet: number[]): Draft | null 
     parents,
     queue,
     bush,
-    spots: SPOTS,
+    spots: p.spots,
     hard: p.hard,
+    veryHard: p.veryHard,
     breather: p.breather,
-    tapLimit: null,
     par: 0,
     plan: order,
     species: speciesSet,
@@ -269,7 +305,6 @@ function tryBuild(p: LevelParams, rng: Rng, speciesSet: number[]): Draft | null 
   const par = replayPlan(def);
   if (par === null) return null;
   def.par = par;
-  def.tapLimit = p.hard ? par + p.slack : null;
 
   const decoys = countDecoys(fixed.free, parents, queue);
   // A parent facing a wall while its back is clear: the facing lesson.
@@ -305,16 +340,14 @@ function cloneOcc(o: Occupancy): Occupancy {
 }
 
 /**
- * Plays the plan with the real rules: crack ice, then leave.
- * Returns the taps used, or null if the plan doesn't win.
+ * Plays the plan with the real rules. Returns the taps used, or null if the plan doesn't win.
  */
 export function replayPlan(def: LevelDef, onStep?: (game: Game, pid: number) => void): number | null {
-  const g = new Game({ ...def, tapLimit: null });
+  const g = new Game(def);
   for (const pid of def.plan) {
     if (g.s.status !== 'play') return null;
-    if (g.asleep(pid)) return null;
+    if (g.asleep(pid) || g.s.iced[pid]) return null;
     onStep?.(g, pid);
-    if (g.s.iced[pid]) g.tap(pid);
     if (!g.canLeave(pid)) return null;
     g.tap(pid);
   }

@@ -3,9 +3,9 @@ import { NOTES, type PersonalNote } from '../config/personal';
 import { ready, type Achievement } from './achievements';
 import { SHELVES, type Shelf, type Slot } from './cosmetics';
 import { allDone, createDaily, extendDayStreak, recordWin, type DailyGoal } from './daily';
-import { DAILY_BONUS_ACORNS, HELPER_CAP, HELPER_PRICE, levelReward, type HelperKind, type WinSummary } from './economy';
+import { DAILY_BONUS_ACORNS, levelReward, type WinSummary } from './economy';
 import type { Game } from './game';
-import { addAcorns, addHelper, type Profile } from './profile';
+import { addAcorns, type Profile } from './profile';
 
 export interface WinReport {
   level: number;
@@ -15,6 +15,7 @@ export interface WinReport {
   notes: PersonalNote[];
   achievements: Achievement[];
   babies: number;
+  firstTry: boolean;
 }
 
 export function ensureDaily(p: Profile, today: string): void {
@@ -22,9 +23,7 @@ export function ensureDaily(p: Profile, today: string): void {
 }
 
 export function grantGoal(p: Profile, g: DailyGoal): void {
-  if ('helper' in g.reward) {
-    if (addHelper(p, g.reward.helper) === 0) addAcorns(p, 30);
-  } else addAcorns(p, g.reward.acorns);
+  addAcorns(p, g.reward.acorns);
 }
 
 export function applyWin(p: Profile, game: Game, today: string): WinReport {
@@ -32,7 +31,8 @@ export function applyWin(p: Profile, game: Game, today: string): WinReport {
   const s = game.s;
   const before = new Set(ready(p).map((a) => a.id));
 
-  const reward = levelReward(def, s.bonus, game.tapsLeft);
+  const reward = levelReward(def, s.bonus);
+  const firstTry = game.tries === 0;
   addAcorns(p, reward.total);
 
   const st = p.stats;
@@ -46,11 +46,10 @@ export function applyWin(p: Profile, game: Game, today: string): WinReport {
   });
   for (let i = 0; i < st.rescued.length; i++) st.rescued[i] ??= 0;
   st.bestCombo = Math.max(st.bestCombo, s.maxCombo);
-  if (game.helpersUsed === 0) st.noHelperWins++;
+  if (firstTry) st.firstTryWins++;
+  if (firstTry && def.hard) st.firstTryHard++;
   if (s.bumps === 0) st.cleanWins++;
   if (s.minFree <= 1) st.closeCalls++;
-  if (def.hard && (game.tapsLeft ?? 0) >= 3) st.spareHard++;
-  st.helpersUsed += game.helpersUsed;
 
   ensureDaily(p, today);
   const dailyDone = recordWin(p.daily!, {
@@ -58,7 +57,7 @@ export function applyWin(p: Profile, game: Game, today: string): WinReport {
     families: def.parents.length,
     combo: s.maxCombo,
     clean: s.bumps === 0,
-    noHelper: game.helpersUsed === 0,
+    firstTry,
     hard: def.hard,
   });
   for (const g of dailyDone) {
@@ -80,7 +79,7 @@ export function applyWin(p: Profile, game: Game, today: string): WinReport {
   p.game = null;
 
   const achievements = ready(p).filter((a) => !before.has(a.id));
-  return { level: def.level, reward, dailyDone, dailyBonus, notes, achievements, babies };
+  return { level: def.level, reward, dailyDone, dailyBonus, notes, achievements, babies, firstTry };
 }
 
 // ───────── shop ─────────
@@ -91,13 +90,6 @@ function pay(p: Profile, price: number): boolean {
   if (p.acorns < price) return false;
   p.acorns -= price;
   return true;
-}
-
-export function buyHelper(p: Profile, kind: HelperKind): BuyResult {
-  if (p.helpers[kind] >= HELPER_CAP) return 'full';
-  if (!pay(p, HELPER_PRICE[kind])) return 'poor';
-  addHelper(p, kind);
-  return 'ok';
 }
 
 export function buyItem(p: Profile, shelf: Shelf, id: string): BuyResult {

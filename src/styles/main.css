@@ -493,6 +493,22 @@ p {
   font-family: var(--font-display);
   font-size: 22px;
   font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Narrow phones: the hard badge sits under the level number instead of squeezing beside it. */
+@media (max-width: 400px) {
+  .hud-title {
+    flex-direction: column;
+    gap: 2px;
+  }
+  .hud-title .hud-level {
+    line-height: 1.1;
+  }
+  .hud-title .hud-tag {
+    font-size: 12px;
+    padding: 2px 8px 2px 6px;
+  }
 }
 
 #play.is-dark .hud-level {
@@ -508,6 +524,7 @@ p {
   display: inline-flex;
   align-items: center;
   gap: 4px;
+  white-space: nowrap;
   font-size: 13px;
   font-weight: 800;
   padding: 3px 9px 3px 7px;
@@ -519,6 +536,17 @@ p {
 .hud-tag .icon {
   width: 14px;
   height: 14px;
+}
+
+/* Very hard: two paws on berry. */
+.hud-tag.is-very {
+  background: var(--berry);
+  color: var(--paper-hi);
+}
+
+#play.is-dark .hud-tag.is-very {
+  background: var(--berry);
+  color: var(--paper-hi);
 }
 
 .hud-right {
@@ -543,20 +571,12 @@ p {
   font-variant-numeric: tabular-nums;
 }
 
-.taps small {
-  font-family: var(--font-ui);
-  font-size: 12px;
-  color: var(--ink-soft);
-}
-
-.taps.is-low {
-  background: var(--berry-soft);
-}
-
 .stage {
   position: relative;
   flex: 1;
   min-height: 0;
+  /* Keep the meadow clear of the home indicator. */
+  margin-bottom: var(--safe-bottom);
 }
 
 #board {
@@ -606,151 +626,6 @@ p {
   50% {
     transform: translate(4px, 6px);
   }
-}
-
-.helpers {
-  flex: none;
-  display: grid;
-  grid-template-columns: repeat(4, 1fr);
-  gap: 10px;
-  padding: 12px calc(var(--safe-right) + 14px) calc(var(--safe-bottom) + 10px) calc(var(--safe-left) + 14px);
-  /* A paper shelf the helpers sit on. */
-  background: rgba(251, 248, 236, 0.5);
-  border-top: 1.5px solid var(--line);
-}
-
-#play.is-dark .helpers {
-  background: rgba(18, 26, 40, 0.35);
-  border-top-color: rgba(234, 230, 214, 0.14);
-}
-
-.helper[data-helper='undo'],
-.glyph[data-helper='undo'] {
-  --tint: #a3c0e6;
-}
-.helper[data-helper='spot'],
-.glyph[data-helper='spot'] {
-  --tint: #a6d18b;
-}
-.helper[data-helper='shuffle'],
-.glyph[data-helper='shuffle'] {
-  --tint: #f0a8ba;
-}
-.helper[data-helper='lift'],
-.glyph[data-helper='lift'] {
-  --tint: #f4cb66;
-}
-
-.helper {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  gap: 3px;
-  padding: 8px 2px 6px;
-  border-radius: 18px;
-  border: 2px solid var(--ink);
-  background: var(--paper-hi);
-  box-shadow: 0 3px 0 var(--ink);
-  font-size: 12px;
-  font-weight: 700;
-  transition: transform 120ms var(--ease-out), box-shadow 120ms var(--ease-out), opacity 160ms ease, background-color 160ms ease;
-}
-
-/* A gouache disc: tint, ink rim, a light top. */
-.helper-disc {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 38px;
-  height: 38px;
-  border-radius: 50%;
-  border: 2px solid var(--ink);
-  background: var(--tint);
-  box-shadow:
-    inset 0 3px 0 rgba(255, 255, 255, 0.5),
-    inset 0 -2px 0 rgba(46, 58, 75, 0.12);
-  transition: filter 160ms ease;
-}
-
-.helper-label {
-  line-height: 1.15;
-  white-space: nowrap;
-}
-
-.helper:active:not(:disabled) {
-  transform: translateY(2px);
-  box-shadow: 0 1px 0 var(--ink);
-}
-
-.helper:disabled {
-  opacity: 0.55;
-  box-shadow: 0 3px 0 rgba(46, 58, 75, 0.45);
-}
-
-.helper:disabled .helper-disc {
-  filter: grayscale(1) brightness(1.1);
-}
-
-.helper.is-armed {
-  background: var(--honey-soft);
-}
-
-/* Lift is armed: a soft ring breathes out from the disc. */
-.helper.is-armed .helper-disc::after {
-  content: '';
-  position: absolute;
-  inset: -6px;
-  border-radius: 50%;
-  border: 2px solid var(--honey-deep);
-  animation: armed 1.4s ease-in-out infinite;
-}
-
-@keyframes armed {
-  0% {
-    transform: scale(0.9);
-    opacity: 0.95;
-  }
-  60% {
-    opacity: 0.55;
-  }
-  100% {
-    transform: scale(1.2);
-    opacity: 0;
-  }
-}
-
-.helper .helper-disc .icon {
-  width: 21px;
-  height: 21px;
-}
-
-.helper .count {
-  position: absolute;
-  top: -8px;
-  right: -4px;
-  min-width: 22px;
-  height: 22px;
-  padding: 0 5px;
-  border-radius: 999px;
-  border: 2px solid var(--ink);
-  background: var(--paper-hi);
-  font-size: 12px;
-  font-weight: 800;
-  display: grid;
-  place-items: center;
-  font-variant-numeric: tabular-nums;
-}
-
-.helper .count.is-buy {
-  background: var(--honey-soft);
-  display: inline-flex;
-  gap: 2px;
-}
-
-.helper .count.is-buy .icon {
-  width: 11px;
-  height: 11px;
 }
 
 /* ───────────────────────── sheets & dialogs ───────────────────────── */
@@ -1081,28 +956,6 @@ p {
   margin-top: 6px;
 }
 
-.helper-row {
-  display: grid;
-  grid-template-columns: 44px 1fr auto;
-  gap: 12px;
-  align-items: center;
-  padding: 10px 12px;
-  border-radius: 16px;
-  border: 2px solid var(--line);
-  background: var(--paper-hi);
-}
-
-.helper-row .glyph {
-  width: 44px;
-  height: 44px;
-  border-radius: 50%;
-  border: 2px solid var(--ink);
-  display: grid;
-  place-items: center;
-  background: var(--tint, var(--paper));
-  box-shadow: inset 0 3px 0 rgba(255, 255, 255, 0.5);
-}
-
 /* Dress up */
 .dress {
   display: flex;
@@ -1391,7 +1244,6 @@ p {
 @media (hover: hover) and (pointer: fine) {
   .btn:hover:not(:disabled),
   .nav-btn:hover,
-  .helper:hover:not(:disabled),
   .icon-btn:hover {
     filter: brightness(1.03);
   }
@@ -1412,22 +1264,6 @@ p {
   .btn-play {
     min-height: 54px;
   }
-  .helpers {
-    padding-top: 8px;
-  }
-  .helper {
-    gap: 2px;
-    padding: 5px 2px 4px;
-    font-size: 11px;
-  }
-  .helper-disc {
-    width: 32px;
-    height: 32px;
-  }
-  .helper .helper-disc .icon {
-    width: 18px;
-    height: 18px;
-  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -1447,10 +1283,5 @@ p {
   }
   .pointer {
     animation: none;
-  }
-  .helper.is-armed .helper-disc::after {
-    animation: none;
-    transform: scale(1.08);
-    opacity: 0.8;
   }
 }

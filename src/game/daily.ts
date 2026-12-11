@@ -2,12 +2,12 @@
  * Three small goals a day plus a day streak. Same date → same goals on any device.
  * Adapted from Mellow's daily goals.
  */
-import { DAILY_GOAL_ACORNS, HELPER_KINDS, type HelperKind } from './economy';
+import { DAILY_GOAL_ACORNS } from './economy';
 import { Rng, hashString } from './rng';
 
-export type GoalKind = 'babies' | 'families' | 'levels' | 'combo' | 'clean' | 'noHelper' | 'hard';
+export type GoalKind = 'babies' | 'families' | 'levels' | 'combo' | 'clean' | 'firstTry' | 'hard';
 
-export type GoalReward = { helper: HelperKind } | { acorns: number };
+export type GoalReward = { acorns: number };
 
 export interface DailyGoal {
   kind: GoalKind;
@@ -40,7 +40,7 @@ const TEMPLATES: Record<GoalKind, Template> = {
   levels: { targets: [2, 3, 5], mode: 'sum' },
   combo: { targets: [2, 3, 4], mode: 'max' },
   clean: { targets: [1, 2, 3], mode: 'sum' },
-  noHelper: { targets: [1, 2, 4], mode: 'sum' },
+  firstTry: { targets: [1, 2, 3], mode: 'sum' },
   hard: { targets: [1, 1, 1], mode: 'sum' },
 };
 
@@ -57,8 +57,8 @@ export function goalText(g: Pick<DailyGoal, 'kind' | 'target'>): string {
       return `Make a ×${n} family chain`;
     case 'clean':
       return n === 1 ? 'Win a level without a bump' : `Win ${n} levels without a bump`;
-    case 'noHelper':
-      return n === 1 ? 'Win a level without helpers' : `Win ${n} levels without helpers`;
+    case 'firstTry':
+      return n === 1 ? 'Win a level on the first try' : `Win ${n} levels on the first try`;
     case 'hard':
       return 'Win a hard level';
   }
@@ -76,7 +76,10 @@ export function previousDateKey(key: string): string {
   return dateKey(new Date(y, m - 1, d - 1));
 }
 
-const COMMON: GoalKind[] = ['babies', 'families', 'levels', 'combo', 'clean', 'noHelper'];
+const COMMON: GoalKind[] = ['babies', 'families', 'levels', 'combo', 'clean', 'firstTry'];
+
+/** Acorns per goal slot: the top goal is the hardest and pays the most. */
+const SLOT_ACORNS = [DAILY_GOAL_ACORNS * 2, DAILY_GOAL_ACORNS * 2, DAILY_GOAL_ACORNS * 4];
 
 export function createDaily(date: string, level: number): DailyState {
   const rng = new Rng(hashString(`meadow-jam:${date}`));
@@ -87,7 +90,6 @@ export function createDaily(date: string, level: number): DailyState {
   if (level < 6)
     for (let i = 0; i < 3; i++)
       if (kinds[i] === 'combo') kinds[i] = COMMON.find((k) => k !== 'combo' && !kinds.includes(k)) ?? 'babies';
-  const helpers = rng.shuffle([...HELPER_KINDS]);
   return {
     date,
     bonusClaimed: false,
@@ -95,7 +97,7 @@ export function createDaily(date: string, level: number): DailyState {
       kind,
       target: TEMPLATES[kind].targets[slot],
       progress: 0,
-      reward: slot === 1 ? { acorns: DAILY_GOAL_ACORNS * 2 } : { helper: helpers[slot] },
+      reward: { acorns: SLOT_ACORNS[slot] },
       done: false,
     })),
   };
@@ -106,7 +108,7 @@ export interface WinEvent {
   families: number;
   combo: number;
   clean: boolean;
-  noHelper: boolean;
+  firstTry: boolean;
   hard: boolean;
 }
 
@@ -131,7 +133,7 @@ export function recordWin(state: DailyState, ev: WinEvent): DailyGoal[] {
       levels: 1,
       combo: ev.combo,
       clean: ev.clean ? 1 : 0,
-      noHelper: ev.noHelper ? 1 : 0,
+      firstTry: ev.firstTry ? 1 : 0,
       hard: ev.hard ? 1 : 0,
     }[g.kind];
     if (bump(g, value)) done.push(g);

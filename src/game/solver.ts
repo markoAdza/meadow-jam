@@ -1,6 +1,6 @@
 /**
- * Independent check that a level can be won (and within its tap budget), without using the
- * generator's plan. Depth-first search over "send this parent out next", memoized on the board.
+ * Independent check that a level can be won, without using the generator's plan.
+ * Depth-first search over "send this parent out next", memoized on the board.
  * Used by the tests; not shipped in the game's hot path.
  */
 import { Game, type LevelDef } from './game';
@@ -13,15 +13,13 @@ export interface SolveResult {
   nodes: number;
 }
 
-export function solve(def: LevelDef, opts: { maxNodes?: number; limit?: number | null } = {}): SolveResult {
+export function solve(def: LevelDef, opts: { maxNodes?: number } = {}): SolveResult {
   const maxNodes = opts.maxNodes ?? 150_000;
-  const limit = opts.limit === undefined ? def.tapLimit : opts.limit;
   const seen = new Map<string, number>();
   let nodes = 0;
   let best: SolveResult = { solved: false, taps: Infinity, order: [], nodes: 0 };
 
-  const free: LevelDef = { ...def, tapLimit: null };
-  const root = new Game(free);
+  const root = new Game(def);
 
   const key = (g: Game) =>
     g.s.inJam.map((x) => (x ? 1 : 0)).join('') + '|' + g.s.qi + '|' + g.s.spots.map((x) => (x ? `${x.pid}:${x.load}` : '-')).join(',');
@@ -33,7 +31,6 @@ export function solve(def: LevelDef, opts: { maxNodes?: number; limit?: number |
       return;
     }
     if (g.s.status !== 'play') return;
-    if (limit !== null && limit !== undefined && g.s.taps + g.jamCount > limit) return;
     const k = key(g);
     const prev = seen.get(k);
     if (prev !== undefined && prev <= g.s.taps) return;
@@ -41,19 +38,16 @@ export function solve(def: LevelDef, opts: { maxNodes?: number; limit?: number |
 
     const occ = g.occupancy();
     const front = new Set(g.s.queue.slice(g.s.qi, g.s.qi + 4));
-    const moves: { pid: number; cost: number; score: number }[] = [];
+    const moves: { pid: number; score: number }[] = [];
     for (const p of def.parents) {
-      if (!g.s.inJam[p.id] || g.asleep(p.id)) continue;
+      if (!g.s.inJam[p.id] || g.asleep(p.id) || g.s.iced[p.id]) continue;
       // Parents only walk the way they face.
       if (!occ.pathClear(p, p.dir)) continue;
-      const cost = 1 + (g.s.iced[p.id] ? 1 : 0);
-      moves.push({ pid: p.id, cost, score: (front.has(p.species) ? 10 : 0) - cost });
+      moves.push({ pid: p.id, score: front.has(p.species) ? 10 : 0 });
     }
     moves.sort((x, y) => y.score - x.score);
     for (const m of moves) {
-      const child = new Game(free, { ...g.toData(), history: [] });
-      // Tap through ice, then out.
-      if (child.s.iced[m.pid]) child.tap(m.pid);
+      const child = g.fork();
       child.tap(m.pid);
       order.push(m.pid);
       dfs(child, order);

@@ -1,5 +1,5 @@
 /**
- * The controller: home screen, level flow, helpers, rewards and all the sheets.
+ * The controller: home screen, level flow, rewards and all the sheets.
  * Rules live in game/, drawing in render/; this file wires them together and saves after every move.
  */
 import { music } from './audio/music';
@@ -9,11 +9,10 @@ import { INK, SPECIES_LOOK, themeLook } from './config/theme';
 import { ACHIEVEMENTS, CATEGORY_LABEL, collect, isComplete, metricValue, ready, rewardText, type Category } from './game/achievements';
 import { DECOR, NAME_IDEAS, SHELVES, SLOTS, THEMES, type Item, type Slot } from './game/cosmetics';
 import { dateKey, goalText, visibleDayStreak, type DailyGoal } from './game/daily';
-import { HELPER_INFO, HELPER_KINDS, HELPER_PRICE, type HelperKind } from './game/economy';
-import { Game, type ActionResult } from './game/game';
+import { Game, levelSig, type ActionResult } from './game/game';
 import { generateLevel, nextPlanMove } from './game/generator';
-import { isHardLevel, type Mechanic } from './game/level';
-import { NAME_MAX, applyWin, buyHelper, buyItem, ensureDaily, equip, equipAll, owns, setFamilyName, type WinReport } from './game/meta';
+import { TOUGH_FROM, isHardLevel, isVeryHardLevel, type Mechanic } from './game/level';
+import { NAME_MAX, applyWin, buyItem, ensureDaily, equip, equipAll, owns, setFamilyName, type WinReport } from './game/meta';
 import type { FamilyLook, Profile } from './game/profile';
 import { SPECIES } from './game/species';
 import { hapticTap, setHaptics } from './haptics';
@@ -23,7 +22,7 @@ import { drawCritter, paintHead } from './render/sprites';
 import { BoardView } from './render/view';
 import { loadProfile, requestPersistence, saveProfile } from './storage';
 import { confetti } from './ui/confetti';
-import { $, HELPER_ICON, bump, fmt, h, icon } from './ui/dom';
+import { $, fmt, h, icon } from './ui/dom';
 import { Sheets, Toasts } from './ui/sheets';
 
 const INTRO: Record<Mechanic, { title: string; text: string } | null> = {
@@ -34,12 +33,18 @@ const INTRO: Record<Mechanic, { title: string; text: string } | null> = {
   rocks: { title: 'Rocks', text: 'Rocks never move. Find a way around them.' },
   hard: {
     title: 'Hard level',
-    text: 'You only have so many taps. Bumping into someone uses one too, so look before you tap. Hard levels pay double acorns.',
+    text: 'A trickier meadow. Look at the whole line before you send anyone out. Hard levels pay double acorns.',
   },
   hidden: { title: 'Shy parents', text: 'Some parents hide who they are. They show their family once their way out is clear.' },
   sleepy: { title: 'Sleepy parents', text: "A sleepy parent won't budge until enough families have gone home. The bubble shows how many." },
   bushes: { title: 'Babies in the bushes', text: "Some babies hide in bushes until they're close to the front of the line." },
-  ice: { title: 'Frozen parents', text: 'Tap once to crack the ice, then tap again to set off. Both taps count.' },
+  ice: { title: 'Frozen parents', text: "Frozen parents can't move. When a parent right next to one walks out, the ice cracks." },
+};
+
+/** One-time cards keyed in `seen`, beyond the mechanic intros. */
+const VERY_HARD_CARD = {
+  title: 'Very hard level',
+  text: 'Three spots and not one to spare. Every parent you send out has to be needed. Find the one right order. Very hard levels pay triple acorns.',
 };
 
 const COACH: Record<number, string> = {
@@ -49,10 +54,12 @@ const COACH: Record<number, string> = {
   4: 'Parents only walk the way they face. A blocked one just bumps.',
 };
 
-type ShopTab = 'helpers' | 'dress' | 'themes' | 'decor';
+type ShopTab = 'dress' | 'themes' | 'decor';
 
 const SLOT_LABEL: Record<Slot, string> = { hat: 'Hats', neck: 'Neckwear', face: 'Faces', cart: 'Carts', tag: 'Name tag', trail: 'Trails' };
 const NONE_LABEL: Record<Slot, string> = { hat: 'No hat', neck: 'Nothing', face: 'Nothing', cart: 'Plain', tag: 'No tag', trail: 'No trail' };
+
+const NEWS_TOUGH = 'news-tough-1';
 
 const PRAISE = ['Everyone is home!', 'Lovely!', 'All tucked in!', 'Happy families!', 'Well herded!', 'Cozy and home!'];
 
@@ -63,7 +70,6 @@ export class App {
   private home: HomeView;
   private sheets = new Sheets($('#sheets'));
   private toasts = new Toasts($('#toast'));
-  private liftArmed = false;
   private ending = false;
   private coachTaps = 0;
   private screen: 'home' | 'play' = 'home';
@@ -74,9 +80,6 @@ export class App {
   constructor() {
     this.view = new BoardView($<HTMLCanvasElement>('#board'), {
       onTapParent: (pid) => this.onTapParent(pid),
-      onTapEmpty: () => {
-        if (this.liftArmed) this.armLift(false);
-      },
       onLand: (seat) => sfx.hop(seat),
       onHome: (combo) => sfx.home(combo),
     });
@@ -118,20 +121,26 @@ export class App {
     $('#btn-play').addEventListener('click', () => this.play());
     $('#btn-settings').innerHTML = icon('gear');
     $('#btn-settings').addEventListener('click', () => this.openSettings());
-    $('#home-acorns').addEventListener('click', () => this.openShop('helpers'));
+    $('#home-acorns').addEventListener('click', () => this.openShop('dress'));
     $('#btn-pause').innerHTML = icon('pause');
     $('#btn-pause').addEventListener('click', () => this.openPause());
     $('#nav-achievements').addEventListener('click', () => this.openAchievements());
-    $('#nav-shop').addEventListener('click', () => this.openShop('helpers'));
+    $('#nav-shop').addEventListener('click', () => this.openShop('dress'));
     $('#nav-album').addEventListener('click', () => this.openAlbum());
     $('#nav-notes').addEventListener('click', () => this.openNotes());
-    this.buildHelpers();
 
     if (import.meta.env.DEV || new URLSearchParams(location.search).has('e2e')) {
       (window as unknown as { __meadow: App }).__meadow = this;
     }
 
     this.show('home');
+    // Building a tough level takes a moment: do it now, while she looks at the home meadow.
+    this.prefetch(this.p.level, 1500);
+  }
+
+  /** Builds (and caches) a level in the background so starting it is instant. */
+  private prefetch(level: number, delay: number): void {
+    window.setTimeout(() => generateLevel(level), delay);
   }
 
   // ───────── screens ─────────
@@ -155,7 +164,7 @@ export class App {
     const hard = isHardLevel(p.level);
     const resume = p.game && p.game.level === p.level;
     $('#btn-play').innerHTML = `<span>${resume ? 'Continue' : 'Play'} level ${fmt(p.level)}</span>${
-      hard ? `<span class="paw">${icon('paw')}Hard</span>` : ''
+      hard ? `<span class="paw">${this.hardLabel(p.level)}</span>` : ''
     }`;
 
     // Daily goals.
@@ -180,7 +189,7 @@ export class App {
   }
 
   private goalItem(g: DailyGoal): HTMLElement {
-    const reward = 'helper' in g.reward ? `${icon(HELPER_ICON[g.reward.helper])}${HELPER_INFO[g.reward.helper].name}` : `${icon('acorn')}${g.reward.acorns}`;
+    const reward = `${icon('acorn')}${g.reward.acorns}`;
     const pct = Math.round((g.progress / g.target) * 100);
     return h(
       'li',
@@ -204,12 +213,15 @@ export class App {
     this.startLevel(p.level, resume);
   }
 
-  startLevel(level: number, resume: Profile['game'] = null): void {
+  /** `tries`: times this level was already started over (a fresh start keeps counting). */
+  startLevel(level: number, resume: Profile['game'] = null, tries = 0): void {
     const def = generateLevel(level);
-    this.game = new Game(def, resume);
+    // A save from an older layout or older rules starts fresh, so treat it as a new start.
+    const resumed = !!resume && resume.level === def.level && resume.sig === levelSig(def);
+    this.game = new Game(def, resumed ? resume : null);
+    if (!resumed) this.game.tries = tries;
     this.ending = false;
     this.coachTaps = 0;
-    this.armLift(false);
     this.p.game = this.game.toData();
     this.save();
     this.show('play');
@@ -219,21 +231,38 @@ export class App {
     $('#play').style.background = themeLook(this.p.theme).bgTop;
     $('#play').classList.toggle('is-dark', themeLook(this.p.theme).dark);
     this.renderHud();
-    this.renderHelpers();
     this.updateCoach();
-    if (!resume) this.showIntros(def.intro, def.newSpecies);
+    if (!resumed) this.showIntros(def.intro, def.newSpecies, def.veryHard);
     else if (this.game.s.status !== 'play') this.afterAction();
   }
 
-  private showIntros(mechs: Mechanic[], species: number[]): void {
+  private showIntros(mechs: Mechanic[], species: number[], veryHard = false): void {
     const cards: (() => HTMLElement)[] = [];
+    const card = (title: string, ...paras: string[]) => () =>
+      h('div', { class: 'sheet-body' }, h('h2', { class: 'sheet-title', text: title }), ...paras.map((text) => h('p', { class: 'sheet-text', text })));
+    // The meadow got tougher at level 100: say so once, and what became of her helpers.
+    if (this.p.level >= TOUGH_FROM && !this.p.seen.includes(NEWS_TOUGH)) {
+      this.p.seen.push(NEWS_TOUGH);
+      const refund = this.p.helperRefund;
+      cards.push(
+        card(
+          'The meadow got tougher',
+          'From here on there are only four waiting spots, and three on hard levels.',
+          'Helpers are gone, so look at the whole line before you tap. If every spot fills up, start the level over and try a new plan.',
+          "Frozen parents now wait for a neighbor to walk out before they can move.",
+          ...(refund > 0 ? [`Your leftover helpers became ${fmt(refund)} acorns for the shop.`] : []),
+        ),
+      );
+    }
     for (const m of mechs) {
       const info = INTRO[m];
       if (!info || this.p.seen.includes(m)) continue;
       this.p.seen.push(m);
-      cards.push(() =>
-        h('div', { class: 'sheet-body' }, h('h2', { class: 'sheet-title', text: info.title }), h('p', { class: 'sheet-text', text: info.text })),
-      );
+      cards.push(card(info.title, info.text));
+    }
+    if (veryHard && !this.p.seen.includes('veryHard')) {
+      this.p.seen.push('veryHard');
+      cards.push(card(VERY_HARD_CARD.title, VERY_HARD_CARD.text));
     }
     for (const sp of species) {
       const key = `sp:${sp}`;
@@ -264,22 +293,18 @@ export class App {
   private onTapParent(pid: number): void {
     const g = this.game;
     if (!g || this.sheets.isOpen || this.ending) return;
-    if (this.liftArmed) {
-      if (!g.canLift()) return;
-      this.useHelper('lift', pid);
-      return;
-    }
     const r = g.tap(pid);
     if (r.events.length === 0) return;
     const first = r.events[0];
     if (first.kind === 'exit') {
       sfx.exit();
       hapticTap();
+      if (r.events.some((e) => e.kind === 'crack')) sfx.crack();
     } else if (first.kind === 'bump') sfx.bump();
-    else if (first.kind === 'crack') sfx.crack();
+    else if (first.kind === 'frozen') sfx.frozen();
     else if (first.kind === 'sleepy') sfx.sleepy();
     this.view.play(r);
-    if (first.kind !== 'sleepy') this.coachTaps++;
+    if (first.kind !== 'sleepy' && first.kind !== 'frozen') this.coachTaps++;
     this.afterMove(r);
   }
 
@@ -287,12 +312,11 @@ export class App {
     this.p.game = this.game!.toData();
     this.save();
     this.renderHud();
-    this.renderHelpers();
     this.updateCoach();
     if (r.status !== 'play') this.afterAction();
   }
 
-  /** Wait for the animations, then react to a win, a stuck row of spots or running out of taps. */
+  /** Wait for the animations, then react to a win or a stuck row of spots. */
   private afterAction(): void {
     const g = this.game!;
     const status = g.s.status;
@@ -306,7 +330,6 @@ export class App {
       }
       if (status === 'won') this.onWin();
       else if (status === 'stuck') this.openStuck();
-      else if (status === 'outOfTaps') this.openOutOfTaps();
     };
     window.setTimeout(wait, status === 'won' ? 250 : 450);
   }
@@ -319,160 +342,40 @@ export class App {
     this.view.celebrate();
     if (report.level % 10 === 0 || report.notes.length) confetti();
     window.setTimeout(() => this.openWin(report), 650);
+    // Build the next level once the win card has settled.
+    this.prefetch(this.p.level, 1300);
   }
 
+  /** Start the level over. Counts as a try, so it's no longer a first-try win. */
   private retry(): void {
     void this.sheets.close();
     if (!this.game) return;
+    const tries = this.game.tries + 1;
     this.p.game = null;
-    this.startLevel(this.game.def.level, null);
+    this.startLevel(this.game.def.level, null, tries);
   }
 
   private goHome(): void {
     void this.sheets.close();
-    this.armLift(false);
     this.view.setHint(null);
     this.show('home');
   }
 
-  // ───────── HUD & helpers ─────────
+  // ───────── HUD ─────────
+
+  /** "Hard" with one paw, "Very hard" with two. */
+  private hardLabel(level: number): string {
+    return isVeryHardLevel(level) ? `${icon('paw')}${icon('paw')}Very hard` : `${icon('paw')}Hard`;
+  }
 
   private renderHud(): void {
     const g = this.game!;
     $('#hud-level').textContent = `Level ${fmt(g.def.level)}`;
     const tag = $('#hud-tag');
     tag.hidden = !g.def.hard;
-    tag.innerHTML = `${icon('paw')}Hard`;
-    const right = $('#hud-right');
-    if (g.def.tapLimit !== null) {
-      const left = g.tapsLeft ?? 0;
-      const el = right.querySelector<HTMLElement>('.taps') ?? h('div', { class: 'taps', 'aria-live': 'polite' });
-      el.innerHTML = `<span class="num">${left}</span><small>taps</small>`;
-      el.classList.toggle('is-low', left <= 3);
-      el.setAttribute('aria-label', `${left} taps left`);
-      if (!el.isConnected) right.replaceChildren(el);
-    } else {
-      right.innerHTML = `<div class="taps" aria-label="Acorns">${icon('acorn')}<span class="num">${fmt(this.p.acorns)}</span></div>`;
-    }
-  }
-
-  private buildHelpers(): void {
-    const bar = $('#helpers');
-    for (const k of HELPER_KINDS) {
-      const b = h('button', { class: 'helper', 'data-helper': k, onclick: () => this.onHelper(k) });
-      bar.append(b);
-    }
-  }
-
-  private renderHelpers(): void {
-    const g = this.game;
-    for (const k of HELPER_KINDS) {
-      const b = document.querySelector<HTMLButtonElement>(`[data-helper="${k}"]`)!;
-      const n = this.p.helpers[k];
-      const can = !!g && this.helperUsable(k);
-      b.disabled = !can;
-      b.classList.toggle('is-armed', k === 'lift' && this.liftArmed);
-      const count = n > 0 ? `<span class="count">${n}</span>` : `<span class="count is-buy">${icon('acorn')}${HELPER_PRICE[k]}</span>`;
-      b.innerHTML = `<span class="helper-disc">${icon(HELPER_ICON[k])}</span><span class="helper-label">${HELPER_INFO[k].name}</span>${count}`;
-      b.setAttribute('aria-label', `${HELPER_INFO[k].name}, ${n > 0 ? `${n} left` : `${HELPER_PRICE[k]} acorns`}`);
-    }
-  }
-
-  private helperUsable(k: HelperKind): boolean {
-    const g = this.game;
-    if (!g || g.s.status === 'won') return false;
-    switch (k) {
-      case 'undo':
-        return g.history.length > 0;
-      case 'spot':
-        return g.canAddSpot();
-      case 'shuffle':
-        return g.canShuffle();
-      case 'lift':
-        return g.canLift() || this.liftArmed;
-    }
-  }
-
-  private onHelper(k: HelperKind): void {
-    if (!this.game || this.ending) return;
-    if (k === 'lift') {
-      this.armLift(!this.liftArmed);
-      return;
-    }
-    this.useHelper(k);
-  }
-
-  /** Pays for a helper with a charge, or with acorns when out of charges. */
-  private payHelper(k: HelperKind): boolean {
-    if (this.p.helpers[k] > 0) {
-      this.p.helpers[k]--;
-      return true;
-    }
-    if (this.p.acorns >= HELPER_PRICE[k]) {
-      this.p.acorns -= HELPER_PRICE[k];
-      sfx.coins(2);
-      return true;
-    }
-    this.toasts.show(`${icon('acorn')} Not enough acorns for ${HELPER_INFO[k].name}`);
-    return false;
-  }
-
-  private useHelper(k: HelperKind, pid?: number): void {
-    const g = this.game!;
-    if (!this.helperUsable(k)) return;
-    if (!this.payHelper(k)) return;
-    switch (k) {
-      case 'undo':
-        g.undo();
-        sfx.undo();
-        this.view.sync();
-        this.ending = false;
-        break;
-      case 'spot':
-        g.addSpot();
-        sfx.whoosh();
-        this.view.refresh();
-        break;
-      case 'shuffle': {
-        const r = g.shuffle();
-        sfx.whoosh();
-        this.view.sync();
-        this.view.play({ ...r, events: r.events.filter((e) => e.kind !== 'board' && e.kind !== 'depart') });
-        this.view.sync();
-        break;
-      }
-      case 'lift': {
-        if (pid === undefined) return;
-        const r = g.lift(pid);
-        sfx.lift();
-        this.armLift(false);
-        this.view.play(r);
-        this.afterMove(r);
-        this.popHelper(k);
-        return;
-      }
-    }
-    this.p.game = g.toData();
-    this.save();
-    this.renderHud();
-    this.renderHelpers();
-    this.popHelper(k);
-    this.updateCoach();
-    if (g.s.status !== 'play') this.afterAction();
-  }
-
-  /** The helper's icon gives a little pop when used. */
-  private popHelper(k: HelperKind): void {
-    const disc = document.querySelector<HTMLElement>(`[data-helper="${k}"] .helper-disc`);
-    if (disc) bump(disc, 1.16);
-  }
-
-  private armLift(on: boolean): void {
-    this.liftArmed = on;
-    this.view.setLiftMode(on);
-    this.view.kick();
-    this.renderHelpers();
-    this.updateCoach();
+    tag.classList.toggle('is-very', g.def.veryHard);
+    tag.innerHTML = this.hardLabel(g.def.level);
+    $('#hud-right').innerHTML = `<div class="taps" aria-label="Acorns">${icon('acorn')}<span class="num">${fmt(this.p.acorns)}</span></div>`;
   }
 
   private updateCoach(): void {
@@ -482,8 +385,7 @@ export class App {
     let text: string | null = null;
     pointer.hidden = true;
     this.view.setHint(null);
-    if (this.liftArmed) text = 'Tap any parent to lift it out.';
-    else if (g && g.s.status === 'play' && COACH[g.def.level] && this.coachTaps < 3) {
+    if (g && g.s.status === 'play' && COACH[g.def.level] && this.coachTaps < 3) {
       text = COACH[g.def.level];
       const pid = this.suggestion();
       if (pid !== null && g.def.level <= 2 && this.coachTaps < 2) {
@@ -507,7 +409,7 @@ export class App {
     const g = this.game!;
     const occ = g.occupancy();
     const front = g.s.queue[g.s.qi];
-    const free = g.def.parents.filter((p) => g.s.inJam[p.id] && !g.asleep(p.id) && occ.pathClear(p, p.dir));
+    const free = g.def.parents.filter((p) => g.s.inJam[p.id] && !g.asleep(p.id) && !g.s.iced[p.id] && occ.pathClear(p, p.dir));
     const match = free.find((p) => p.species === front);
     if (match) return match.id;
     return free.length ? free[0].id : null;
@@ -517,7 +419,6 @@ export class App {
 
   private openPause(): void {
     if (!this.game) return;
-    this.armLift(false);
     const body = h(
       'div',
       { class: 'sheet-body' },
@@ -537,23 +438,6 @@ export class App {
   private openStuck(): void {
     sfx.stuck();
     const g = this.game!;
-    const actions: HTMLElement[] = [];
-    for (const k of ['undo', 'spot', 'shuffle'] as HelperKind[]) {
-      if (!this.helperUsable(k)) continue;
-      const n = this.p.helpers[k];
-      const label = n > 0 ? `${HELPER_INFO[k].name} (${n} left)` : `${HELPER_INFO[k].name} for ${HELPER_PRICE[k]} acorns`;
-      actions.push(
-        h('button', {
-          class: `btn btn-block ${actions.length === 0 ? 'btn-primary' : ''}`,
-          html: `${icon(HELPER_ICON[k])}${label}`,
-          disabled: n === 0 && this.p.acorns < HELPER_PRICE[k],
-          onclick: () => {
-            void this.sheets.close();
-            this.useHelper(k);
-          },
-        }),
-      );
-    }
     const front = g.s.queue[g.s.qi];
     const body = h(
       'div',
@@ -561,53 +445,25 @@ export class App {
       h('h2', { class: 'sheet-title', text: 'No room left' }),
       h('p', {
         class: 'sheet-text',
-        text: `Every spot is taken, and the ${g.babyVisible(g.s.qi) ? SPECIES[front].baby : 'baby'} at the front has no parent waiting. Use a helper or start over.`,
+        text: `Every spot is taken, and the ${g.babyVisible(g.s.qi) ? SPECIES[front].baby : 'baby'} at the front has no parent waiting. Take a breath and try a new plan.`,
       }),
       h(
         'div',
         { class: 'sheet-actions' },
-        ...actions,
-        h('button', { class: `btn btn-block ${actions.length === 0 ? 'btn-primary' : ''}`, html: `${icon('restart')}Start the level over`, onclick: () => this.retry() }),
+        h('button', { class: 'btn btn-primary btn-block', html: `${icon('restart')}Try again`, onclick: () => this.retry() }),
         h('button', { class: 'btn btn-quiet', text: 'Home', onclick: () => this.goHome() }),
       ),
     );
     this.sheets.open(body, { kind: 'dialog', dismissible: false, label: 'No room left' });
   }
 
-  private openOutOfTaps(): void {
-    sfx.stuck();
-    const n = this.p.helpers.undo;
-    const canUndo = this.game!.history.length > 0 && (n > 0 || this.p.acorns >= HELPER_PRICE.undo);
-    const body = h(
-      'div',
-      { class: 'sheet-body' },
-      h('h2', { class: 'sheet-title', text: 'Out of taps' }),
-      h('p', { class: 'sheet-text', text: 'Undo gives a tap back. Or start over with a fresh plan.' }),
-      h(
-        'div',
-        { class: 'sheet-actions' },
-        canUndo
-          ? h('button', {
-              class: 'btn btn-primary btn-block',
-              html: `${icon('undo')}${n > 0 ? `Undo (${n} left)` : `Undo for ${HELPER_PRICE.undo} acorns`}`,
-              onclick: () => {
-                void this.sheets.close();
-                this.useHelper('undo');
-              },
-            })
-          : null,
-        h('button', { class: `btn btn-block ${canUndo ? '' : 'btn-primary'}`, html: `${icon('restart')}Start the level over`, onclick: () => this.retry() }),
-        h('button', { class: 'btn btn-quiet', text: 'Home', onclick: () => this.goHome() }),
-      ),
-    );
-    this.sheets.open(body, { kind: 'dialog', dismissible: false, label: 'Out of taps' });
-  }
-
   private openWin(r: WinReport): void {
     const rows: HTMLElement[] = [h('div', { class: 'tally-row' }, h('span', { text: 'Level reward' }), h('span', { text: `+${r.reward.base}` }))];
     if (r.reward.combo) rows.push(h('div', { class: 'tally-row' }, h('span', { text: 'Family chains' }), h('span', { text: `+${r.reward.combo}` })));
-    if (r.reward.hard) rows.push(h('div', { class: 'tally-row' }, h('span', { text: 'Hard level bonus' }), h('span', { text: `+${r.reward.hard}` })));
-    if (r.reward.spare) rows.push(h('div', { class: 'tally-row' }, h('span', { text: 'Taps to spare' }), h('span', { text: `+${r.reward.spare}` })));
+    if (r.reward.hard)
+      rows.push(
+        h('div', { class: 'tally-row' }, h('span', { text: isVeryHardLevel(r.level) ? 'Very hard bonus' : 'Hard level bonus' }), h('span', { text: `+${r.reward.hard}` })),
+      );
     rows.push(h('div', { class: 'tally-row total' }, h('span', { text: 'Acorns' }), h('span', { html: `${icon('acorn')} +${r.reward.total}` })));
 
     const unlocks: HTMLElement[] = [];
@@ -626,7 +482,7 @@ export class App {
       'div',
       { class: 'sheet-body' },
       h('h2', { class: 'sheet-title', text: PRAISE[r.level % PRAISE.length] }),
-      h('p', { class: 'sheet-text', text: `Level ${fmt(r.level)} done. ${fmt(r.babies)} babies are home.` }),
+      h('p', { class: 'sheet-text', text: `Level ${fmt(r.level)} done${r.firstTry ? ' on the first try' : ''}. ${fmt(r.babies)} babies are home.` }),
       h('div', { class: 'tally' }, ...rows),
       ...unlocks,
       h(
@@ -730,7 +586,7 @@ export class App {
   // Shop.
   private openShop(tab: ShopTab, focus?: string, top = true): void {
     const p = this.p;
-    const tabNames: Record<ShopTab, string> = { helpers: 'Helpers', dress: 'Dress up', themes: 'Meadows', decor: 'Home' };
+    const tabNames: Record<ShopTab, string> = { dress: 'Dress up', themes: 'Meadows', decor: 'Home' };
     const tabs = h(
       'div',
       { class: 'tabs', role: 'tablist' },
@@ -742,10 +598,7 @@ export class App {
       this.save();
       this.openShop(tab, focus, false);
       this.renderHome();
-      if (this.game && this.screen === 'play') {
-        this.renderHelpers();
-        this.renderHud();
-      }
+      if (this.game && this.screen === 'play') this.renderHud();
     };
     const buyMsg = (res: string, name: string) => {
       if (res === 'ok') {
@@ -755,29 +608,7 @@ export class App {
       else if (res === 'full') this.toasts.show('Your pocket is full');
     };
     let content: HTMLElement;
-    if (tab === 'helpers') {
-      content = h(
-        'div',
-        { class: 'list' },
-        ...HELPER_KINDS.map((k) =>
-          h(
-            'div',
-            { class: 'helper-row' },
-            h('span', { class: 'glyph', 'data-helper': k, html: icon(HELPER_ICON[k]) }),
-            h('div', {}, h('div', { class: 'row-title', text: `${HELPER_INFO[k].name} (${p.helpers[k]})` }), h('div', { class: 'row-text', text: HELPER_INFO[k].text })),
-            h('button', {
-              class: 'btn btn-small btn-primary',
-              html: `${icon('acorn')}${HELPER_PRICE[k]}`,
-              'aria-label': `Buy ${HELPER_INFO[k].name} for ${HELPER_PRICE[k]} acorns`,
-              onclick: () => {
-                buyMsg(buyHelper(p, k), HELPER_INFO[k].name);
-                refresh();
-              },
-            }),
-          ),
-        ),
-      );
-    } else if (tab === 'dress') {
+    if (tab === 'dress') {
       content = this.dressUp(refresh, buyMsg);
     } else if (tab === 'themes') {
       content = h(
@@ -1168,7 +999,7 @@ export class App {
       h('h2', { class: 'sheet-title', text: 'How to play' }),
       h('p', { class: 'sheet-text', text: 'Tap a parent to send it out of the meadow. It waits on a spot until its babies hop into the cart, then the whole family walks home.' }),
       h('p', { class: 'sheet-text', text: "Parents only walk the way they face, and a blocked one just bumps. Babies only ride with their own family, so send out the parents the line needs next. If every spot fills up, you're stuck." }),
-      h('p', { class: 'sheet-text', text: 'Hard levels give you a set number of taps. Send families home in a row for bonus acorns.' }),
+      h('p', { class: 'sheet-text', text: 'There are no helpers and no undo. If you get stuck, start over and try a new plan. Hard levels have fewer spots and pay more. Send families home in a row for bonus acorns.' }),
       h('div', { class: 'sheet-actions' }, h('button', { class: 'btn btn-primary btn-block', text: 'Got it', onclick: () => void this.sheets.close() })),
     );
     this.sheets.open(body, { label: 'How to play' });

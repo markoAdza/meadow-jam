@@ -2,17 +2,17 @@
  * The rules of one level. Pure logic, no DOM.
  *
  * Tap a parent:
- *  - asleep: nothing happens (no tap is counted),
- *  - frozen: the tap cracks the ice,
+ *  - asleep: nothing happens,
+ *  - frozen: nothing happens. The ice cracks when a parent next to it walks out,
  *  - way out clear: it leaves the meadow and parks in the first free waiting spot,
- *  - blocked: it bumps into whatever is in the way and stays put (the tap still counts).
+ *  - blocked: it bumps into whatever is in the way and stays put.
  * Parents only ever walk the way they face.
  * After every arrival the front baby hops into the oldest parked parent of its family
  * that still has room; a full family goes home and frees its spot. Repeats until it can't.
+ * Every spot full means stuck: there are no helpers and no undo, only starting over.
  */
-import { Occupancy, type Cell, type Dir, type ParentDef } from './grid';
+import { Occupancy, cellsOf, type Cell, type Dir, type ParentDef } from './grid';
 import type { Mechanic } from './level';
-import { MAX_SPOTS } from './level';
 import { comboAcorns } from './economy';
 import { hashString } from './rng';
 
@@ -28,10 +28,10 @@ export interface LevelDef {
   bush: number[];
   spots: number;
   hard: boolean;
+  /** Hard with no spare waiting spot. */
+  veryHard: boolean;
   breather: boolean;
-  /** Hard levels only. */
-  tapLimit: number | null;
-  /** Fewest taps the generator's own plan needs. */
+  /** Taps the generator's own plan needs (tests only). */
   par: number;
   /** The generator's winning order of parent ids (used by tests and the e2e autoplay). */
   plan: number[];
@@ -47,7 +47,7 @@ export interface Parked {
   seq: number;
 }
 
-export type Status = 'play' | 'won' | 'stuck' | 'outOfTaps';
+export type Status = 'play' | 'won' | 'stuck';
 
 /** Everything that changes during a level. Plain JSON, saved after every tap. */
 export interface GameState {
@@ -64,18 +64,18 @@ export interface GameState {
   seq: number;
   /** Fewest free spots seen while families were waiting. */
   minFree: number;
-  /** Combo acorns earned so far (paid out on a win; undo takes them back). */
+  /** Combo acorns earned so far (paid out on a win). */
   bonus: number;
   status: Status;
 }
 
 /** Bumped when the rules change, so saved in-progress levels from older rules start fresh. */
-const RULES_VERSION = 2;
+const RULES_VERSION = 3;
 
 /** Changes whenever the generator would build level N differently. */
 export function levelSig(def: LevelDef): number {
   const parents = def.parents.map((p) => [p.species, p.x, p.y, p.axis, p.len, p.dir, p.sleep ?? 0, p.ice ? 1 : 0, p.hidden ? 1 : 0]);
-  return hashString(JSON.stringify([RULES_VERSION, def.w, def.h, def.rocks, parents, def.queue, def.spots, def.tapLimit]));
+  return hashString(JSON.stringify([RULES_VERSION, def.w, def.h, def.rocks, parents, def.queue, def.spots]));
 }
 
 export interface GameData {
@@ -83,17 +83,19 @@ export interface GameData {
   /** Fingerprint of the layout, so a save from an older generator isn't resumed on a new one. */
   sig?: number;
   state: GameState;
-  history: GameState[];
-  extraSpot: boolean;
-  helpersUsed: number;
+  /** Times this level was started over. A win with 0 is a first-try win. */
+  tries: number;
   rescued: number[];
 }
 
 export type GameEvent =
-  | { kind: 'exit'; pid: number; dir: Dir; spot: number; lifted?: boolean }
+  | { kind: 'exit'; pid: number; dir: Dir; spot: number }
   /** Blocked: `what` is the parent in the way, or -2 for a rock. */
   | { kind: 'bump'; pid: number; dir: Dir; blocker: Cell & { what: number; steps: number } }
+  /** The ice on `pid` cracked because a neighbor walked out. */
   | { kind: 'crack'; pid: number }
+  /** Tapped a frozen parent: it can't move yet. */
+  | { kind: 'frozen'; pid: number }
   | { kind: 'sleepy'; pid: number }
   | { kind: 'board'; pid: number; spot: number; q: number; species: number; load: number }
   | { kind: 'depart'; pid: number; spot: number; species: number };
@@ -106,7 +108,6 @@ export interface ActionResult {
   combo: number;
 }
 
-const HISTORY_MAX = 40;
 const NOTHING = (s: GameState): ActionResult => ({ events: [], status: s.status, departed: 0, combo: s.combo });
 
 export function initialState(def: LevelDef): GameState {
@@ -139,25 +140,22 @@ const clone = (s: GameState): GameState => ({
 export class Game {
   readonly def: LevelDef;
   s: GameState;
-  history: GameState[];
-  extraSpot: boolean;
-  helpersUsed: number;
+  /** Times this level was started over. */
+  tries: number;
   /** Babies brought home this level, per species. */
   rescued: number[];
+  /** Each parent's orthogonal neighbors (other parents touching its cells). */
+  private neighbors: number[][] | null = null;
 
   constructor(def: LevelDef, data?: GameData | null) {
     this.def = def;
     if (data && data.level === def.level && data.sig === levelSig(def)) {
       this.s = clone(data.state);
-      this.history = data.history.map(clone);
-      this.extraSpot = data.extraSpot;
-      this.helpersUsed = data.helpersUsed;
+      this.tries = data.tries ?? 0;
       this.rescued = [...data.rescued];
     } else {
       this.s = initialState(def);
-      this.history = [];
-      this.extraSpot = false;
-      this.helpersUsed = 0;
+      this.tries = 0;
       this.rescued = [];
     }
   }
@@ -167,11 +165,28 @@ export class Game {
       level: this.def.level,
       sig: levelSig(this.def),
       state: clone(this.s),
-      history: this.history.map(clone),
-      extraSpot: this.extraSpot,
-      helpersUsed: this.helpersUsed,
+      tries: this.tries,
       rescued: [...this.rescued],
     };
+  }
+
+  /** A copy to try moves on (solvers and the difficulty players). */
+  fork(): Game {
+    // Skips the constructor (and its fresh state), since everything is copied over.
+    const g = Object.create(Game.prototype) as Game;
+    (g as { def: LevelDef }).def = this.def;
+    g.s = clone(this.s);
+    g.tries = this.tries;
+    g.rescued = [...this.rescued];
+    g.neighbors = this.neighbors;
+    return g;
+  }
+
+  /** Starts the level over (counts a try). */
+  restart(): void {
+    this.s = initialState(this.def);
+    this.rescued = [];
+    this.tries++;
   }
 
   // ───────── queries ─────────
@@ -223,8 +238,10 @@ export class Game {
     return this.s.spots.length;
   }
 
-  get tapsLeft(): number | null {
-    return this.def.tapLimit === null ? null : Math.max(0, this.def.tapLimit - this.s.taps);
+  /** Parents whose cells touch `pid`'s cells side by side. */
+  neighborsOf(pid: number): readonly number[] {
+    this.neighbors ??= parentNeighbors(this.def.parents);
+    return this.neighbors[pid];
   }
 
   get jamCount(): number {
@@ -237,21 +254,12 @@ export class Game {
     const s = this.s;
     if (s.status !== 'play' || !s.inJam[pid]) return NOTHING(s);
     if (this.asleep(pid)) return { ...NOTHING(s), events: [{ kind: 'sleepy', pid }] };
-
-    if (s.iced[pid]) {
-      this.push();
-      s.iced[pid] = false;
-      s.taps++;
-      s.combo = 0;
-      return this.finish([{ kind: 'crack', pid }], 0);
-    }
+    if (s.iced[pid]) return { ...NOTHING(s), events: [{ kind: 'frozen', pid }] };
 
     const occ = this.occupancy();
     const p = this.def.parents[pid];
     const blocker = occ.firstBlocker(p, p.dir);
     if (blocker) {
-      // Pushed so Undo can give the tap back on hard levels.
-      this.push();
       s.taps++;
       s.bumps++;
       s.combo = 0;
@@ -260,10 +268,9 @@ export class Game {
 
     const spot = this.freeSpot();
     if (spot < 0) return NOTHING(s); // can't happen: a full row of spots means the level is stuck
-    this.push();
     s.taps++;
     const events: GameEvent[] = [];
-    this.park(pid, spot, events, p.dir, false);
+    this.park(pid, spot, events, p.dir);
     const departed = this.board(events);
     s.combo = departed > 0 ? s.combo + 1 : 0;
     s.maxCombo = Math.max(s.maxCombo, s.combo);
@@ -271,102 +278,20 @@ export class Game {
     return this.finish(events, departed);
   }
 
-  /** Helper: take back the last action (taps included). */
-  undo(): boolean {
-    const prev = this.history.pop();
-    if (!prev) return false;
-    // Extra spot is a bought helper, so it survives an undo.
-    while (prev.spots.length < this.s.spots.length) prev.spots.push(null);
-    this.s = prev;
-    return true;
-  }
-
-  canAddSpot(): boolean {
-    return !this.extraSpot && this.s.spots.length < MAX_SPOTS && (this.s.status === 'play' || this.s.status === 'stuck');
-  }
-
-  /** Helper: one more waiting spot for the rest of this level. */
-  addSpot(): ActionResult {
-    if (!this.canAddSpot()) return NOTHING(this.s);
-    this.extraSpot = true;
-    this.helpersUsed++;
-    this.s.spots.push(null);
-    if (this.s.status === 'stuck') this.s.status = 'play';
-    return this.finish([], 0);
-  }
-
-  canShuffle(): boolean {
-    if (this.s.status !== 'play' && this.s.status !== 'stuck') return false;
-    return this.shuffledQueue() !== null;
-  }
-
-  /** Helper: babies coming up soon whose parents are already waiting move to the front. */
-  shuffle(): ActionResult {
-    const next = this.shuffledQueue();
-    if (!next) return NOTHING(this.s);
-    this.push();
-    this.helpersUsed++;
-    this.s.queue = next;
-    if (this.s.status === 'stuck') this.s.status = 'play';
-    const events: GameEvent[] = [];
-    const departed = this.board(events);
-    return this.finish(events, departed);
-  }
-
-  private shuffledQueue(): number[] | null {
-    const s = this.s;
-    const room = new Map<number, number>();
-    for (const x of s.spots) {
-      if (!x) continue;
-      const sp = this.def.parents[x.pid].species;
-      room.set(sp, (room.get(sp) ?? 0) + this.def.parents[x.pid].len - x.load);
-    }
-    const end = Math.min(s.queue.length, s.qi + 12);
-    const window = s.queue.slice(s.qi, end);
-    const front: number[] = [];
-    const rest: number[] = [];
-    for (const b of window) {
-      const r = room.get(b) ?? 0;
-      if (r > 0) {
-        front.push(b);
-        room.set(b, r - 1);
-      } else rest.push(b);
-    }
-    const reordered = [...front, ...rest];
-    if (front.length === 0 || reordered.every((b, i) => b === window[i])) return null;
-    return [...s.queue.slice(0, s.qi), ...reordered, ...s.queue.slice(end)];
-  }
-
-  canLift(): boolean {
-    return this.s.status === 'play' && this.freeSpot() >= 0 && this.jamCount > 0;
-  }
-
-  /** Helper: pick any parent out of the meadow, even a blocked, sleepy or frozen one. */
-  lift(pid: number): ActionResult {
-    const s = this.s;
-    const spot = this.freeSpot();
-    if (s.status !== 'play' || !s.inJam[pid] || spot < 0) return NOTHING(s);
-    this.push();
-    this.helpersUsed++;
-    s.iced[pid] = false;
-    const events: GameEvent[] = [];
-    this.park(pid, spot, events, this.def.parents[pid].dir, true);
-    const departed = this.board(events);
-    return this.finish(events, departed);
-  }
-
   // ───────── internals ─────────
 
-  private push(): void {
-    this.history.push(clone(this.s));
-    if (this.history.length > HISTORY_MAX) this.history.shift();
-  }
-
-  private park(pid: number, spot: number, events: GameEvent[], dir: Dir, lifted: boolean): void {
+  private park(pid: number, spot: number, events: GameEvent[], dir: Dir): void {
     const s = this.s;
     s.inJam[pid] = false;
     s.spots[spot] = { pid, load: 0, seq: s.seq++ };
-    events.push({ kind: 'exit', pid, dir, spot, lifted: lifted || undefined });
+    events.push({ kind: 'exit', pid, dir, spot });
+    // Walking away cracks the ice on frozen neighbors.
+    for (const n of this.neighborsOf(pid)) {
+      if (s.inJam[n] && s.iced[n]) {
+        s.iced[n] = false;
+        events.push({ kind: 'crack', pid: n });
+      }
+    }
   }
 
   /** Front babies hop in until one has nowhere to go. Returns families sent home. */
@@ -403,8 +328,22 @@ export class Game {
     if (s.qi < s.queue.length) s.minFree = Math.min(s.minFree, free);
     if (s.qi >= s.queue.length && s.inJam.every((x) => !x)) s.status = 'won';
     else if (free === 0) s.status = 'stuck';
-    else if (this.def.tapLimit !== null && s.taps >= this.def.tapLimit) s.status = 'outOfTaps';
     else s.status = 'play';
     return { events, status: s.status, departed, combo: s.combo };
   }
+}
+
+/** For each parent, the other parents with a cell right next to one of its cells. */
+export function parentNeighbors(parents: readonly Pick<ParentDef, 'id' | 'x' | 'y' | 'axis' | 'len'>[]): number[][] {
+  const at = new Map<string, number>();
+  for (const p of parents) for (const c of cellsOf(p)) at.set(`${c.x},${c.y}`, p.id);
+  return parents.map((p) => {
+    const out = new Set<number>();
+    for (const c of cellsOf(p))
+      for (const [dx, dy] of [[1, 0], [-1, 0], [0, 1], [0, -1]]) {
+        const n = at.get(`${c.x + dx},${c.y + dy}`);
+        if (n !== undefined && n !== p.id) out.add(n);
+      }
+    return [...out];
+  });
 }

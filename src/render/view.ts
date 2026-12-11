@@ -9,7 +9,7 @@
  * screen is showing, animals breathe and blink (`setActive`). With reduced motion there is no idle
  * motion, and the frame loop stops whenever nothing moves.
  */
-import { BERRY, FONT_DISPLAY, HONEY, INK, PAPER_HI, SPECIES_LOOK, themeLook, type ThemeLook } from '../config/theme';
+import { FONT_DISPLAY, HONEY, INK, PAPER_HI, SPECIES_LOOK, themeLook, type ThemeLook } from '../config/theme';
 import { DECOR } from '../game/cosmetics';
 import type { ActionResult, Game } from '../game/game';
 import { DX, DY, headOf, type Dir, type ParentDef } from '../game/grid';
@@ -21,7 +21,6 @@ import { drawCritter, drawHead, type Squash } from './sprites';
 
 export interface ViewHooks {
   onTapParent(pid: number): void;
-  onTapEmpty(): void;
   /** A baby landed in a cart seat (for the hop sound). */
   onLand(seat: number): void;
   /** A full family set off home. */
@@ -50,7 +49,6 @@ interface ParentVis {
   slideT0: number;
   slideT1: number;
   slideDist: number;
-  lifted: boolean;
   hopT0: number;
   hopT1: number;
   spot: number;
@@ -187,7 +185,6 @@ export class BoardView {
   private lively = true;
   private lastT = 0;
   private lastDraw = 0;
-  private liftMode = false;
   private hintPid: number | null = null;
   private seed = 1;
   private bottomInset = 0;
@@ -220,11 +217,6 @@ export class BoardView {
     if (on) this.kick();
   }
 
-  setLiftMode(on: boolean): void {
-    this.liftMode = on;
-    this.kick();
-  }
-
   setHint(pid: number | null): void {
     this.hintPid = pid;
     this.kick();
@@ -239,7 +231,7 @@ export class BoardView {
     this.kick();
   }
 
-  /** Snap the visuals to the game state (load, undo, retry). */
+  /** Snap the visuals to the game state (load, retry). */
   sync(): void {
     const g = this.game;
     if (!g) return;
@@ -282,8 +274,15 @@ export class BoardView {
           break;
         }
         case 'crack':
+          // A neighbor walked out: the ice shatters as it sets off.
           v.crackAt = t;
+          v.wiggleAt = t + 0.05;
           this.burst(this.parentCenter(e.pid), ['#FFFFFF', '#CFE6F5', '#A9D2EE'], 10, false);
+          break;
+        case 'frozen':
+          // Still frozen: a shiver and a few flakes, nothing more.
+          v.wiggleAt = t;
+          this.burst(this.parentCenter(e.pid), ['#FFFFFF', '#CFE6F5'], 4, false);
           break;
         case 'sleepy':
           v.sleepyAt = t;
@@ -293,11 +292,10 @@ export class BoardView {
           v.dir = e.dir;
           v.mode = 'out';
           v.tapAt = t;
-          v.lifted = !!e.lifted;
           v.spot = e.spot;
           v.load = 0;
-          const cells = e.lifted ? 0 : this.cellsToEdge(p, e.dir);
-          const slide = fast || e.lifted ? 0 : Math.max(0.14, cells * 0.065);
+          const cells = this.cellsToEdge(p, e.dir);
+          const slide = fast ? 0 : Math.max(0.14, cells * 0.065);
           v.slideT0 = t;
           v.slideT1 = t + slide;
           v.slideDist = cells;
@@ -339,7 +337,7 @@ export class BoardView {
     this.kick();
   }
 
-  /** Spot count changed (extra spot), or the theme, looks or decor changed. */
+  /** The theme, looks or decor changed. */
   refresh(theme?: string, looks?: FamilyLook[], decor?: string[]): void {
     if (theme) this.look = themeLook(theme);
     if (looks) this.looks = looks;
@@ -418,8 +416,8 @@ export class BoardView {
     this.rowY = [front, back];
     this.rowX0 = (W - this.babyStep * (this.perRow - 1)) / 2;
 
-    // Waiting spots.
-    const n = Math.max(g.s.spots.length, 5);
+    // Waiting spots: sized as if there were six, centered whatever the count (3–5).
+    const n = g.s.spots.length;
     this.spotGap = 6;
     this.spotW = Math.min(66, (W - pad * 2 - this.spotGap * 5) / 6);
     this.spotY = front + 10;
@@ -497,7 +495,6 @@ export class BoardView {
       slideT0: 0,
       slideT1: 0,
       slideDist: 0,
-      lifted: false,
       hopT0: 0,
       hopT1: 0,
       spot: -1,
@@ -581,7 +578,6 @@ export class BoardView {
       }
     }
     if (pid >= 0) this.hooks.onTapParent(pid);
-    else this.hooks.onTapEmpty();
   }
 
   // ───────── frame loop ─────────
@@ -612,7 +608,6 @@ export class BoardView {
       this.texts.some((x) => x.t0 + x.dur > t) ||
       this.bits.length > 0 ||
       this.trail.length > 0 ||
-      this.liftMode ||
       this.hintPid !== null ||
       this.pv.some((v) => t - v.bumpAt < 0.5 || t - v.wiggleAt < 0.5 || t - v.crackAt < 0.5 || t - v.sleepyAt < 0.8 || t - v.landAt < 0.3) ||
       this.shown.some((s, q) => q >= this.vfront && q < this.vfront + this.perRow * 2 - 1 && Math.abs(s - (q - this.vfront)) > 0.01);
@@ -748,13 +743,6 @@ export class BoardView {
       b.beginPath();
       b.roundRect(c0.x - w / 2, c0.y - w * 0.55, w, w * 1.1, w * 0.26);
       b.fill();
-      if (g.extraSpot && i === n - 1) {
-        b.strokeStyle = HONEY;
-        b.lineWidth = 2;
-        b.setLineDash([4, 4]);
-        b.stroke();
-        b.setLineDash([]);
-      }
     }
 
     // The clearing.
@@ -869,7 +857,7 @@ export class BoardView {
     const still = reduced();
     for (const p of g.def.parents) {
       const v = this.pv[p.id];
-      if (v.mode !== 'jam' && !(v.mode === 'out' && t < v.slideT1 + 0.001 && !v.lifted)) continue;
+      if (v.mode !== 'jam' && !(v.mode === 'out' && t < v.slideT1 + 0.001)) continue;
       let ox = 0;
       let oy = 0;
       let alpha = 1;
@@ -981,10 +969,10 @@ export class BoardView {
 
     ctx.drawImage(this.cartSprite(p, hidden), x0, y0, w, h + 4);
 
-    // Lift mode / hint highlight.
-    if ((this.liftMode && v.mode === 'jam') || this.hintPid === p.id) {
+    // Tutorial hint highlight.
+    if (this.hintPid === p.id) {
       const pulse = 0.5 + 0.5 * Math.sin(t * 5);
-      ctx.strokeStyle = this.hintPid === p.id ? HONEY : BERRY;
+      ctx.strokeStyle = HONEY;
       ctx.lineWidth = 2.5 + pulse * 1.5;
       ctx.beginPath();
       ctx.roundRect(x0 + inset - 3, y0 + inset - 3, w - inset * 2 + 6, h - inset * 2 + 6, c * 0.3);
@@ -1086,7 +1074,7 @@ export class BoardView {
       const p = g.def.parents[v.pid];
       if (v.mode === 'out') {
         if (t < v.hopT0) continue;
-        // Hop from the meadow edge (or straight up when lifted) to the pad.
+        // Hop from the meadow edge to the pad.
         const to = this.spotCenter(v.spot);
         const from = this.exitPoint(p, v);
         const k = easeOutCubic(clamp01((t - v.hopT0) / Math.max(0.001, v.hopT1 - v.hopT0)));
@@ -1104,7 +1092,6 @@ export class BoardView {
 
   private exitPoint(p: ParentDef, v: ParentVis): Pt {
     const h = headOf(p, v.dir);
-    if (v.lifted) return { x: this.gx + (h.x + 0.5) * this.cell, y: this.gy + (h.y + 0.5) * this.cell };
     const g = this.game!;
     const cx = this.gx + (h.x + 0.5 + DX[v.dir] * (v.slideDist - p.len * 0.35)) * this.cell;
     const cy = this.gy + (h.y + 0.5 + DY[v.dir] * (v.slideDist - p.len * 0.35)) * this.cell;

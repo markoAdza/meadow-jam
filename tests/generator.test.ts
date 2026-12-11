@@ -1,8 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { naivePlay, structure } from '../src/game/difficulty';
+import { carefulPlay, naivePlay, structure } from '../src/game/difficulty';
 import { generateLevel, replayPlan } from '../src/game/generator';
+import { parentNeighbors } from '../src/game/game';
 import { Occupancy, cellsOf } from '../src/game/grid';
-import { MECHANIC_START, SPOTS, isHardLevel, paramsFor } from '../src/game/level';
+import { MECHANIC_START, TOUGH_FROM, isHardLevel, isVeryHardLevel, paramsFor, spotsFor, tierOf } from '../src/game/level';
+import { hashString } from '../src/game/rng';
 import { solve } from '../src/game/solver';
 import { SPECIES } from '../src/game/species';
 
@@ -36,24 +38,22 @@ describe('generator', () => {
         expect(d.queue.filter((b) => b === sp).length, `L${L} species ${sp}`).toBe(cap);
       }
       expect(d.queue.length).toBe(d.parents.reduce((a, p) => a + p.len, 0));
-      expect(d.spots).toBe(SPOTS);
+      expect(d.spots, `L${L} spots`).toBe(spotsFor(L));
       expect(d.species.every((s) => SPECIES[s].unlock <= L)).toBe(true);
     }
   });
 
-  it("every level's own plan wins under the real rules, within the tap budget", { timeout: 60_000 }, () => {
+  it("every level's own plan wins under the real rules", { timeout: 120_000 }, () => {
     for (const L of LEVELS) {
       const d = generateLevel(L);
-      const taps = replayPlan(d);
-      expect(taps, `L${L}`).not.toBeNull();
-      if (d.tapLimit !== null) expect(taps!, `L${L}`).toBeLessThanOrEqual(d.tapLimit);
+      expect(replayPlan(d), `L${L}`).not.toBeNull();
       expect(d.hard).toBe(isHardLevel(L));
-      expect(d.tapLimit !== null).toBe(isHardLevel(L));
+      expect(d.veryHard).toBe(isVeryHardLevel(L));
     }
   });
 
-  it('an independent search also wins (and fits the tap budget on hard levels)', { timeout: 60_000 }, () => {
-    const sample = [...LEVELS.slice(0, 40), ...LEVELS.filter((l) => l > 40 && l % 9 === 0)];
+  it('an independent search also wins', { timeout: 120_000 }, () => {
+    const sample = [...LEVELS.slice(0, 40), ...LEVELS.filter((l) => l > 40 && l % 9 === 0), 100, 120, 140, 160, 200];
     for (const L of sample) {
       const r = solve(generateLevel(L));
       expect(r.solved, `L${L} (${r.nodes} nodes)`).toBe(true);
@@ -70,6 +70,44 @@ describe('generator', () => {
     for (const L of LEVELS) expect(structure(generateLevel(L)).depth, `L${L}`).toBeGreaterThanOrEqual(0);
   });
 
+  it('every frozen parent has a neighbor that leaves before it in the plan', { timeout: 60_000 }, () => {
+    for (const L of LEVELS) {
+      const d = generateLevel(L);
+      const at = new Map(d.plan.map((id, i) => [id, i]));
+      const near = parentNeighbors(d.parents);
+      for (const p of d.parents.filter((x) => x.ice)) {
+        expect(near[p.id].some((n) => at.get(n)! < at.get(p.id)!), `L${L} p${p.id}`).toBe(true);
+      }
+    }
+  });
+
+  it('keeps levels 1–39 exactly as they were', () => {
+    const parts: string[] = [];
+    for (let L = 1; L <= 39; L++) {
+      const d = generateLevel(L);
+      parts.push(JSON.stringify([d.w, d.h, d.rocks, d.parents.map((p) => [p.species, p.x, p.y, p.axis, p.len, p.dir, p.sleep ?? 0, p.ice ? 1 : 0, p.hidden ? 1 : 0]), d.queue, d.bush]));
+    }
+    expect(hashString(parts.join('|'))).toBe(1162516894);
+  });
+
+  it('the tough meadow: 4 waiting spots, 3 on hard levels, no guessing on very hard ones', { timeout: 60_000 }, () => {
+    expect(spotsFor(TOUGH_FROM - 1)).toBe(5);
+    for (let L = TOUGH_FROM; L <= 300; L++) {
+      const d = generateLevel(L);
+      const tier = tierOf(L);
+      expect(d.spots, `L${L}`).toBe(tier === 'hard' || tier === 'veryHard' ? 3 : 4);
+      expect(d.species.length).toBe(8);
+      if (tier === 'veryHard') {
+        expect(d.bush, `L${L}`).toEqual([]);
+        expect(d.parents.some((p) => p.hidden), `L${L}`).toBe(false);
+      }
+    }
+    expect(tierOf(100)).toBe('veryHard');
+    expect(tierOf(105)).toBe('hard');
+    expect(tierOf(112)).toBe('breather');
+    expect(tierOf(101)).toBe('normal');
+  });
+
   it('starts gently', () => {
     const one = generateLevel(1);
     const occ = new Occupancy(one.w, one.h);
@@ -78,6 +116,7 @@ describe('generator', () => {
     expect(one.parents.every((p) => occ.pathClear(p, p.dir))).toBe(true);
     expect(one.species.length).toBe(2);
     expect(paramsFor(1).window).toBe(1);
+    expect(paramsFor(1).spots).toBe(5);
   });
 });
 
@@ -95,6 +134,15 @@ function naiveFail(from: number, to: number, seeds = 8): number {
   return fails / runs;
 }
 
+/** Share of careful playthroughs that lose over some levels. Seeds differ from the generator's own. */
+function carefulFail(levels: number[], seeds = 12): number {
+  let fails = 0;
+  for (const L of levels) for (let k = 0; k < seeds; k++) if (!carefulPlay(generateLevel(L), k * 7331 + L * 17 + 5)) fails++;
+  return fails / (levels.length * seeds);
+}
+
+const range = (from: number, to: number) => Array.from({ length: to - from + 1 }, (_, i) => from + i);
+
 const avg = (from: number, to: number, f: (L: number) => number) => {
   let sum = 0;
   for (let L = from; L <= to; L++) sum += f(L);
@@ -110,6 +158,25 @@ describe('difficulty curve', () => {
     expect(late).toBeGreaterThanOrEqual(0.3);
     // Still fair: plenty of naive runs win.
     expect(late).toBeLessThanOrEqual(0.7);
+  });
+
+  // Measured on 2026-12-11 (12 seeds a level, 100–200): careful player fails about
+  // 15% of breathers, 50% of normal levels, 65% of hard ones and 85% of very hard ones.
+  // Naive player fails about 70%.
+  it('from level 100 even a careful player loses often, more on hard levels', { timeout: 120_000 }, () => {
+    const tough = range(100, 200);
+    const normal = carefulFail(tough.filter((L) => tierOf(L) === 'normal'));
+    const hard = carefulFail(tough.filter((L) => tierOf(L) === 'hard'));
+    const veryHard = carefulFail(tough.filter((L) => tierOf(L) === 'veryHard'));
+    const breather = carefulFail(tough.filter((L) => tierOf(L) === 'breather'));
+    expect(normal).toBeGreaterThanOrEqual(0.35);
+    expect(normal).toBeLessThanOrEqual(0.7);
+    expect(hard).toBeGreaterThan(normal);
+    expect(veryHard).toBeGreaterThan(hard);
+    expect(breather).toBeLessThan(normal);
+    // Before the tough meadow the careful player almost always wins.
+    expect(carefulFail(range(80, 99), 4)).toBeLessThanOrEqual(0.15);
+    expect(naiveFail(100, 200, 4)).toBeGreaterThanOrEqual(0.55);
   });
 
   it('meadows get deeper and hold more decoys as levels climb', { timeout: 60_000 }, () => {

@@ -214,6 +214,14 @@ class Sfx {
     this.noise(ctx, now, 0.08, 0.05, 'highpass', 5000, 0.8);
   }
 
+  /** Tapped a frozen parent: one small, cold tink. */
+  frozen(): void {
+    const ctx = this.ready();
+    if (!ctx) return;
+    const now = ctx.currentTime;
+    this.tone(ctx, { freq: 1760, glideTo: 1568, glideTime: 0.06, at: now, attack: 0.001, decay: 0.1, gain: 0.035, reverb: 0.2 });
+  }
+
   /** A baby hops into a seat; fuller carts pop a little higher. */
   hop(seat: number, delay = 0): void {
     const ctx = this.ready();
@@ -301,28 +309,6 @@ class Sfx {
     for (let k = 0; k < n; k++) this.tone(ctx, { freq: PENTA[6 + (k % 3)], at: now + k * 0.05, attack: 0.002, decay: 0.08, gain: 0.06 });
   }
 
-  undo(): void {
-    const ctx = this.ready();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    this.tone(ctx, { freq: 1100, glideTo: 620, glideTime: 0.1, at: now, attack: 0.003, decay: 0.12, gain: 0.08 });
-  }
-
-  /** Shuffle and extra spot: a soft airy whoosh. */
-  whoosh(): void {
-    const ctx = this.ready();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    this.noise(ctx, now, 0.28, 0.07, 'bandpass', 500, 0.9, 2400);
-  }
-
-  /** Lift out: a rising bubble. */
-  lift(): void {
-    const ctx = this.ready();
-    if (!ctx) return;
-    const now = ctx.currentTime;
-    this.tone(ctx, { freq: 500, glideTo: 1400, glideTime: 0.2, at: now, attack: 0.01, decay: 0.24, gain: 0.08, reverb: 0.2 });
-  }
 }
 
 export const sfx = new Sfx();

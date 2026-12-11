@@ -1,6 +1,6 @@
 import type { OwnedKey } from './cosmetics';
 import type { DailyState, DayStreak } from './daily';
-import { HELPER_CAP, type HelperKind } from './economy';
+import { LEGACY_HELPER_PRICE } from './economy';
 import type { GameData } from './game';
 import { SPECIES } from './species';
 
@@ -18,14 +18,19 @@ export interface Stats {
   /** Babies brought home per species index. */
   rescued: number[];
   bestCombo: number;
+  /** Legacy (helpers are gone). Kept so old saves read the same. */
   noHelperWins: number;
   cleanWins: number;
   /** Wins where the waiting spots got down to one free. */
   closeCalls: number;
-  /** Hard levels won with 3+ taps to spare. */
+  /** Legacy (tap limits are gone). */
   spareHard: number;
+  /** Wins without starting the level over. */
+  firstTryWins: number;
+  firstTryHard: number;
   goalsDone: number;
   acornsEarned: number;
+  /** Legacy (helpers are gone). */
   helpersUsed: number;
 }
 
@@ -48,7 +53,8 @@ export interface Profile {
   /** The level she plays next. */
   level: number;
   acorns: number;
-  helpers: Record<HelperKind, number>;
+  /** Acorns given back for helpers she still had when helpers went away (shown once on the news card). */
+  helperRefund: number;
   stats: Stats;
   /** Achievement ids whose reward was collected. */
   collected: string[];
@@ -73,7 +79,7 @@ export function defaultProfile(): Profile {
     v: 1,
     level: 1,
     acorns: 0,
-    helpers: { undo: 2, spot: 1, shuffle: 1, lift: 1 },
+    helperRefund: 0,
     stats: {
       levelsWon: 0,
       hardWon: 0,
@@ -85,6 +91,8 @@ export function defaultProfile(): Profile {
       cleanWins: 0,
       closeCalls: 0,
       spareHard: 0,
+      firstTryWins: 0,
+      firstTryHard: 0,
       goalsDone: 0,
       acornsEarned: 0,
       helpersUsed: 0,
@@ -106,7 +114,7 @@ export function defaultProfile(): Profile {
 export function mergeProfile(raw: unknown): Profile {
   const base = defaultProfile();
   if (!raw || typeof raw !== 'object' || (raw as { v?: unknown }).v !== 1) return base;
-  const p = raw as Partial<Profile>;
+  const p = raw as Partial<Profile> & { helpers?: Record<string, unknown> };
   const owned = { ...base.owned, ...p.owned };
   for (const k of Object.keys(base.owned) as OwnedKey[]) if (!Array.isArray(owned[k])) owned[k] = [...base.owned[k]];
   if (!owned.trails.includes('hearts')) owned.trails.unshift('hearts');
@@ -117,7 +125,6 @@ export function mergeProfile(raw: unknown): Profile {
   const merged: Profile = {
     ...base,
     ...p,
-    helpers: { ...base.helpers, ...p.helpers },
     stats: { ...base.stats, ...p.stats },
     owned,
     looks,
@@ -126,14 +133,31 @@ export function mergeProfile(raw: unknown): Profile {
     settings: { ...base.settings, ...p.settings },
   };
   delete merged.hat;
+  // Helpers are gone: whatever she still had comes back as acorns, once.
+  const legacy = (merged as { helpers?: Record<string, unknown> }).helpers;
+  if (legacy && typeof legacy === 'object') {
+    let refund = 0;
+    for (const [k, n] of Object.entries(legacy)) if (typeof n === 'number' && n > 0) refund += n * (LEGACY_HELPER_PRICE[k] ?? 0);
+    merged.acorns += refund;
+    merged.helperRefund += refund;
+  }
+  delete (merged as { helpers?: unknown }).helpers;
+  // Daily goals saved before helpers went away.
+  if (merged.daily) {
+    merged.daily = {
+      ...merged.daily,
+      goals: merged.daily.goals.map((g) => {
+        const kind = (g.kind as string) === 'noHelper' ? 'firstTry' : g.kind;
+        const reward = 'acorns' in g.reward && typeof g.reward.acorns === 'number' ? g.reward : { acorns: LEGACY_GOAL_ACORNS };
+        return { ...g, kind, reward };
+      }),
+    };
+  }
   return merged;
 }
 
-export function addHelper(p: Profile, kind: HelperKind, n = 1): number {
-  const before = p.helpers[kind];
-  p.helpers[kind] = Math.min(HELPER_CAP, before + n);
-  return p.helpers[kind] - before;
-}
+/** A daily goal that used to pay a helper pays this instead. */
+const LEGACY_GOAL_ACORNS = 60;
 
 export function addAcorns(p: Profile, n: number): void {
   p.acorns += n;

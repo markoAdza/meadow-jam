@@ -7,10 +7,6 @@ import speakerIcon from '@phosphor-icons/core/fill/speaker-high-fill.svg?raw';
 import musicIcon from '@phosphor-icons/core/fill/music-notes-fill.svg?raw';
 import vibrateIcon from '@phosphor-icons/core/fill/vibrate-fill.svg?raw';
 import restartIcon from '@phosphor-icons/core/fill/arrow-counter-clockwise-fill.svg?raw';
-import undoIcon from '@phosphor-icons/core/fill/arrow-u-up-left-fill.svg?raw';
-import spotIcon from '@phosphor-icons/core/fill/plus-circle-fill.svg?raw';
-import shuffleIcon from '@phosphor-icons/core/fill/shuffle-fill.svg?raw';
-import liftIcon from '@phosphor-icons/core/fill/hand-grabbing-fill.svg?raw';
 import trophyIcon from '@phosphor-icons/core/fill/trophy-fill.svg?raw';
 import shopIcon from '@phosphor-icons/core/fill/storefront-fill.svg?raw';
 import albumIcon from '@phosphor-icons/core/fill/book-open-text-fill.svg?raw';
@@ -30,7 +26,6 @@ import homeIcon from '@phosphor-icons/core/fill/house-line-fill.svg?raw';
 import flowerIcon from '@phosphor-icons/core/fill/flower-tulip-fill.svg?raw';
 import paletteIcon from '@phosphor-icons/core/fill/palette-fill.svg?raw';
 import tapIcon from '@phosphor-icons/core/fill/hand-tap-fill.svg?raw';
-import type { HelperKind } from '../game/economy';
 
 const ICONS = {
   gear: gearIcon,
@@ -42,10 +37,6 @@ const ICONS = {
   music: musicIcon,
   vibrate: vibrateIcon,
   restart: restartIcon,
-  undo: undoIcon,
-  spot: spotIcon,
-  shuffle: shuffleIcon,
-  lift: liftIcon,
   trophy: trophyIcon,
   shop: shopIcon,
   album: albumIcon,
@@ -73,7 +64,6 @@ export function icon(name: IconName, cls = 'icon'): string {
   return ICONS[name].replace('<svg ', `<svg class="${cls}" aria-hidden="true" focusable="false" `);
 }
 
-export const HELPER_ICON: Record<HelperKind, IconName> = { undo: 'undo', spot: 'spot', shuffle: 'shuffle', lift: 'lift' };
 
 type Child = Node | string | null | undefined | false;
 type Props = Record<string, unknown> & { class?: string; text?: string; html?: string };

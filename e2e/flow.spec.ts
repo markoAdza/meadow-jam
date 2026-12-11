@@ -34,12 +34,14 @@ async function playLevel(page: Page, gap = 120): Promise<void> {
     await page.waitForTimeout(gap);
   }
   await expect.poll(async () => (await state(page)).status, { timeout: 8000 }).toBe('won');
-  await expect.poll(async () => (await state(page)).sheet, { timeout: 8000 }).toBe(true);
+  // Fast taps queue the families' walks on the same spot, so the win card can take a while.
+  await expect.poll(async () => (await state(page)).sheet, { timeout: 20_000 }).toBe(true);
 }
 
 async function jumpTo(page: Page, level: number): Promise<void> {
   await page.evaluate((l) => {
     const app = (window as any).__meadow;
+    app.sheets.close();
     app.debug({ level: l, game: null });
     app.startLevel(l);
   }, level);
@@ -109,7 +111,7 @@ test('full flow with screenshots', async ({ page }) => {
   await page.waitForTimeout(1600);
   await shot(page, '08-level12-settled');
 
-  // First hard level: intro card, then the tap budget.
+  // First hard level: intro card, then the board.
   await jumpTo(page, 10);
   await shot(page, '09-hard-intro');
   await dismissDialogs(page);
@@ -141,7 +143,7 @@ test('full flow with screenshots', async ({ page }) => {
       if (g.s.status !== 'play') return null;
       const occ = g.occupancy();
       const need = new Set(g.s.queue.slice(g.s.qi, g.s.qi + 6));
-      const free = g.def.parents.filter((p: any) => g.s.inJam[p.id] && !g.asleep(p.id) && occ.pathClear(p, p.dir));
+      const free = g.def.parents.filter((p: any) => g.s.inJam[p.id] && !g.asleep(p.id) && !g.s.iced[p.id] && occ.pathClear(p, p.dir));
       const bad = free.find((p: any) => !need.has(p.species)) ?? free[0] ?? g.def.parents.find((p: any) => g.s.inJam[p.id] && !g.asleep(p.id));
       return bad ? bad.id : null;
     });
@@ -151,12 +153,49 @@ test('full flow with screenshots', async ({ page }) => {
   }
   await expect.poll(async () => (await state(page)).sheet, { timeout: 8000 }).toBe(true);
   await shot(page, '14-stuck');
-  const extra = page.locator('#sheets').getByRole('button', { name: /Extra spot/ });
-  if (await extra.isVisible()) {
-    await extra.click();
-    await page.waitForTimeout(700);
-    await shot(page, '15-extra-spot');
-  }
+  // No helpers: the only way on is to start over, which counts a try.
+  await expect(page.locator('#sheets').getByRole('button', { name: /Extra spot|Undo|Shuffle|Lift/ })).toHaveCount(0);
+  await page.locator('#sheets').getByRole('button', { name: 'Try again' }).click();
+  await page.waitForTimeout(700);
+  expect(await page.evaluate(() => (window as any).__meadow.game.tries)).toBe(1);
+  expect((await state(page)).status).toBe('play');
+  await shot(page, '15-try-again');
+
+  // The tough meadow from level 100: the news card (with a helper refund), then a very hard board.
+  await page.evaluate(() => {
+    const app = (window as any).__meadow;
+    app.sheets.close();
+    // Level 120 above already showed these cards once: show them again for the screenshot.
+    app.p.seen = app.p.seen.filter((k: string) => k !== 'news-tough-1' && k !== 'veryHard');
+    app.debug({ level: 100, game: null, helperRefund: 720 });
+    app.startLevel(100);
+  });
+  await page.waitForTimeout(600);
+  await expect(page.locator('#sheets')).toContainText('The meadow got tougher');
+  await expect(page.locator('#sheets')).toContainText('720 acorns');
+  await shot(page, '15a-tough-news');
+  await page.getByRole('button', { name: 'Got it' }).click();
+  await page.waitForTimeout(450);
+  await expect(page.locator('#sheets')).toContainText('Very hard level');
+  await shot(page, '15b-very-hard-intro');
+  await dismissDialogs(page);
+  await expect(page.locator('#hud-tag')).toContainText('Very hard');
+  expect(await page.evaluate(() => (window as any).__meadow.game.s.spots.length)).toBe(3);
+  await shot(page, '15c-very-hard-board');
+
+  // A normal tough level (4 spots), played to the end by tapping.
+  await jumpTo(page, 101);
+  await dismissDialogs(page);
+  expect(await page.evaluate(() => (window as any).__meadow.game.s.spots.length)).toBe(4);
+  await shot(page, '15d-tough-board');
+  await playLevel(page, 90);
+  await shot(page, '15e-tough-win');
+
+  // A hard tough level (3 spots).
+  await jumpTo(page, 105);
+  await dismissDialogs(page);
+  await expect(page.locator('#hud-tag')).toContainText('Hard');
+  await shot(page, '15f-hard-board');
 
   // Meta screens.
   await page.evaluate(() => {

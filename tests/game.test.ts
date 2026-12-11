@@ -13,8 +13,8 @@ function level(parents: Omit<ParentDef, 'id'>[], queue: number[], extra: Partial
     bush: [],
     spots: 5,
     hard: false,
+    veryHard: false,
     breather: false,
-    tapLimit: null,
     par: 0,
     plan: [],
     species: [0, 1],
@@ -57,7 +57,7 @@ describe('rules', () => {
       [1, 1, 0, 0],
     );
 
-  it('a blocked parent bumps, keeps facing the same way and costs a tap', () => {
+  it('a blocked parent bumps and keeps facing the same way', () => {
     const g = new Game(blockedDuck());
     const r = g.tap(0);
     expect(r.events[0]).toMatchObject({ kind: 'bump', pid: 0, dir: 1, blocker: { x: 3, y: 2, what: 1, steps: 1 } });
@@ -68,9 +68,7 @@ describe('rules', () => {
     // Still blocked: tapping again just bumps again.
     expect(g.tap(0).events[0].kind).toBe('bump');
     expect(g.canLeave(0)).toBe(false);
-    // Undo gives the tap back.
-    expect(g.undo()).toBe(true);
-    expect(g.s.taps).toBe(1);
+    expect(g.s.status).toBe('play');
   });
 
   it('a rock in the way counts as a bump too', () => {
@@ -118,13 +116,23 @@ describe('rules', () => {
     const g = new Game(level(parents, queue, { w: 5, h: 5 }));
     for (let i = 0; i < 4; i++) expect(g.tap(i).status).toBe('play');
     expect(g.tap(4).status).toBe('stuck');
-    // Undo brings back the spot; extra spot also gets her going again.
-    expect(g.undo()).toBe(true);
+    // Stuck is final: taps do nothing. Starting over counts a try.
+    expect(g.tap(5).events).toEqual([]);
+    g.restart();
     expect(g.s.status).toBe('play');
-    g.tap(4);
-    expect(g.s.status).toBe('stuck');
-    expect(g.addSpot().status).toBe('play');
-    expect(g.tap(5).status).not.toBe('stuck');
+    expect(g.s.taps).toBe(0);
+    expect(g.tries).toBe(1);
+  });
+
+  it('three spots fill up sooner', () => {
+    const parents: Omit<ParentDef, 'id'>[] = [];
+    for (let y = 0; y < 3; y++) parents.push({ species: 0, x: 0, y, axis: 'h', len: 2, dir: 3 });
+    parents.push({ species: 1, x: 3, y: 0, axis: 'h', len: 2, dir: 1 });
+    const g = new Game(level(parents, [1, 1, 0, 0, 0, 0, 0, 0], { spots: 3 }));
+    expect(g.s.spots.length).toBe(3);
+    g.tap(0);
+    g.tap(1);
+    expect(g.tap(2).status).toBe('stuck');
   });
 
   it('sleepy parents ignore taps until enough families went home', () => {
@@ -144,48 +152,31 @@ describe('rules', () => {
     expect(g.tap(0).status).toBe('won');
   });
 
-  it('frozen parents need a tap to crack the ice', () => {
-    const g = new Game(level([{ species: 0, x: 0, y: 0, axis: 'h', len: 2, dir: 3, ice: true }], [0, 0]));
-    expect(g.tap(0).events[0].kind).toBe('crack');
-    expect(g.s.inJam[0]).toBe(true);
-    expect(g.tap(0).status).toBe('won');
-    expect(g.s.taps).toBe(2);
-  });
-
-  it('runs out of taps on hard levels', () => {
-    const g = new Game({ ...blockedDuck(), tapLimit: 2 });
-    g.tap(0); // bump
-    expect(g.tap(0).status).toBe('outOfTaps');
-    expect(g.tapsLeft).toBe(0);
-    g.undo();
-    expect(g.s.status).toBe('play');
-    expect(g.tapsLeft).toBe(1);
-  });
-
-  it('lift out takes even a blocked parent', () => {
-    const g = new Game(blockedDuck());
-    const r = g.lift(0);
-    expect(r.events[0]).toMatchObject({ kind: 'exit', pid: 0, lifted: true });
-    expect(g.s.taps).toBe(0);
-    expect(g.helpersUsed).toBe(1);
-  });
-
-  it('shuffle brings matching babies to the front', () => {
+  it('a frozen parent ignores taps until a neighbor walks out', () => {
+    // Duck (frozen) on row 0; bunny right below it touches it; mouse far away doesn't.
     const g = new Game(
       level(
         [
-          { species: 0, x: 0, y: 0, axis: 'h', len: 2, dir: 3 },
-          { species: 1, x: 0, y: 2, axis: 'h', len: 2, dir: 3 },
+          { species: 0, x: 0, y: 0, axis: 'h', len: 2, dir: 3, ice: true },
+          { species: 1, x: 4, y: 3, axis: 'v', len: 2, dir: 2 },
+          { species: 1, x: 0, y: 1, axis: 'h', len: 2, dir: 3 },
         ],
-        [1, 1, 0, 0],
+        [1, 1, 1, 1, 0, 0],
       ),
     );
-    g.tap(0);
-    expect(g.s.qi).toBe(0);
-    expect(g.canShuffle()).toBe(true);
-    const r = g.shuffle();
-    expect(r.departed).toBe(1);
-    expect(g.s.queue.slice(0, 2)).toEqual([0, 0]);
+    const r = g.tap(0);
+    expect(r.events).toEqual([{ kind: 'frozen', pid: 0 }]);
+    expect(g.s.taps).toBe(0);
+    expect(g.s.inJam[0]).toBe(true);
+    // A far-away parent leaving doesn't help.
+    g.tap(1);
+    expect(g.s.iced[0]).toBe(true);
+    // The neighbor leaving cracks the ice.
+    const r2 = g.tap(2);
+    expect(r2.events.map((e) => e.kind)).toContain('crack');
+    expect(r2.events.find((e) => e.kind === 'crack')).toMatchObject({ pid: 0 });
+    expect(g.s.iced[0]).toBe(false);
+    expect(g.tap(0).status).toBe('won');
   });
 
   it('combo counts taps in a row that send a family home', () => {
@@ -208,9 +199,19 @@ describe('rules', () => {
   it('saves and restores mid-level', () => {
     const g = new Game(blockedDuck());
     g.tap(1);
+    g.tries = 2;
     const copy = new Game(blockedDuck(), JSON.parse(JSON.stringify(g.toData())));
     expect(copy.s).toEqual(g.s);
+    expect(copy.tries).toBe(2);
     expect(copy.tap(0).status).toBe('won');
+  });
+
+  it('a fork plays on without touching the original', () => {
+    const g = new Game(blockedDuck());
+    const f = g.fork();
+    f.tap(1);
+    expect(f.s.inJam[1]).toBe(false);
+    expect(g.s.inJam[1]).toBe(true);
   });
 
   it('starts fresh when the saved layout no longer matches', () => {

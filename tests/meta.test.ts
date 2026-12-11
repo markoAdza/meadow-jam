@@ -4,7 +4,7 @@ import { SHELVES, SLOTS, type Shelf } from '../src/game/cosmetics';
 import { createDaily, extendDayStreak, recordWin, visibleDayStreak } from '../src/game/daily';
 import { Game } from '../src/game/game';
 import { generateLevel, replayPlan } from '../src/game/generator';
-import { NAME_MAX, applyWin, buyHelper, buyItem, cleanName, equip, equipAll, setFamilyName } from '../src/game/meta';
+import { NAME_MAX, applyWin, buyItem, cleanName, equip, equipAll, setFamilyName } from '../src/game/meta';
 import { defaultProfile, mergeProfile } from '../src/game/profile';
 import { NOTES } from '../src/config/personal';
 
@@ -12,10 +12,7 @@ function winLevel(level: number): Game {
   const def = generateLevel(level);
   const g = new Game(def);
   replayPlan(def); // sanity
-  for (const pid of def.plan) {
-    if (g.s.iced[pid]) g.tap(pid);
-    g.tap(pid);
-  }
+  for (const pid of def.plan) g.tap(pid);
   expect(g.s.status).toBe('won');
   return g;
 }
@@ -34,13 +31,25 @@ describe('winning a level', () => {
     expect(p.daily?.date).toBe('2026-12-06');
   });
 
-  it('pays double plus spare taps on hard levels', () => {
+  it('pays double on hard levels and triple on very hard ones', () => {
     const p = defaultProfile();
-    const g = winLevel(10);
-    const r = applyWin(p, g, '2026-12-06');
+    const r = applyWin(p, winLevel(10), '2026-12-06');
     expect(r.reward.hard).toBe(r.reward.base);
-    expect(r.reward.spare).toBe((g.tapsLeft ?? 0) * 3);
     expect(p.stats.hardWon).toBe(1);
+    const v = applyWin(p, winLevel(120), '2026-12-06');
+    expect(v.reward.hard).toBe(v.reward.base * 2);
+  });
+
+  it('counts first-try wins, and not after starting over', () => {
+    const p = defaultProfile();
+    const r = applyWin(p, winLevel(10), '2026-12-06');
+    expect(r.firstTry).toBe(true);
+    expect(p.stats.firstTryWins).toBe(1);
+    expect(p.stats.firstTryHard).toBe(1);
+    const g = winLevel(11);
+    g.tries = 1;
+    expect(applyWin(p, g, '2026-12-06').firstTry).toBe(false);
+    expect(p.stats.firstTryWins).toBe(1);
   });
 });
 
@@ -103,7 +112,7 @@ describe('daily goals', () => {
   it('are the same for the same date and progress with wins', () => {
     const a = createDaily('2026-12-06', 20);
     expect(createDaily('2026-12-06', 20)).toEqual(a);
-    const ev = { babies: 200, families: 50, combo: 9, clean: true, noHelper: true, hard: true };
+    const ev = { babies: 200, families: 50, combo: 9, clean: true, firstTry: true, hard: true };
     for (let i = 0; i < 6; i++) recordWin(a, ev);
     expect(a.goals.every((g) => g.done)).toBe(true);
   });
@@ -119,12 +128,9 @@ describe('daily goals', () => {
 });
 
 describe('shop', () => {
-  it('sells helpers and items for acorns', () => {
+  it('sells items for acorns', () => {
     const p = defaultProfile();
-    expect(buyHelper(p, 'undo')).toBe('poor');
     p.acorns = 1000;
-    expect(buyHelper(p, 'undo')).toBe('ok');
-    expect(p.helpers.undo).toBe(3);
     expect(buyItem(p, 'hat', 'flower')).toBe('ok');
     expect(p.owned.hats).toContain('flower');
     expect(buyItem(p, 'hat', 'flower')).toBe('owned');
@@ -195,5 +201,38 @@ describe('shop', () => {
     expect(p.stats.babies).toBe(3);
     expect(p.stats.levelsWon).toBe(0);
     expect(mergeProfile('junk').level).toBe(1);
+    expect(p.stats.firstTryWins).toBe(0);
+  });
+
+  it('turns helpers from an old save into acorns, once', () => {
+    const old = { v: 1, level: 120, acorns: 100, helpers: { undo: 2, spot: 1, shuffle: 0, lift: 3 } };
+    const p = mergeProfile(old);
+    expect(p.acorns).toBe(100 + 2 * 40 + 90 + 3 * 110);
+    expect(p.helperRefund).toBe(2 * 40 + 90 + 3 * 110);
+    expect('helpers' in p).toBe(false);
+    // Saving and loading again doesn't pay twice.
+    const again = mergeProfile(JSON.parse(JSON.stringify(p)));
+    expect(again.acorns).toBe(p.acorns);
+  });
+
+  it('reads daily goals saved before helpers went away', () => {
+    const daily = {
+      date: '2026-12-10',
+      bonusClaimed: false,
+      goals: [
+        { kind: 'noHelper', target: 1, progress: 0, reward: { helper: 'lift' }, done: false },
+        { kind: 'babies', target: 50, progress: 0, reward: { acorns: 30 }, done: false },
+      ],
+    };
+    const p = mergeProfile({ v: 1, daily });
+    expect(p.daily!.goals[0]).toMatchObject({ kind: 'firstTry', reward: { acorns: 60 } });
+    expect(p.daily!.goals[1]).toMatchObject({ kind: 'babies', reward: { acorns: 30 } });
+    recordWin(p.daily!, { babies: 1, families: 1, combo: 0, clean: false, firstTry: true, hard: false });
+    expect(p.daily!.goals[0].done).toBe(true);
+  });
+
+  it('pays acorns for every daily goal and achievement (no helpers left)', () => {
+    for (const g of createDaily('2026-12-11', 120).goals) expect(g.reward.acorns).toBeGreaterThan(0);
+    for (const a of ACHIEVEMENTS) expect(['acorns', 'item']).toContain(a.reward.kind);
   });
 });

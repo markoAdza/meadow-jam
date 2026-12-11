@@ -32,7 +32,7 @@ export interface ParentDef {
   hidden?: boolean;
   /** Asleep until this many families have gone home. */
   sleep?: number;
-  /** Frozen: the first tap cracks the ice. */
+  /** Frozen: can't move until a parent next to it walks out. */
   ice?: boolean;
 }
 
@@ -82,7 +82,9 @@ export class Occupancy {
   }
 
   place(p: Pick<ParentDef, 'x' | 'y' | 'axis' | 'len'>, v: number): void {
-    for (const c of cellsOf(p)) this.set(c.x, c.y, v);
+    // Hot path for the solvers: no cell objects.
+    const step = p.axis === 'h' ? 1 : this.w;
+    for (let i = 0, at = p.y * this.w + p.x; i < p.len; i++, at += step) this.cells[at] = v;
   }
 
   /** True when every cell from the head to the edge is free. */

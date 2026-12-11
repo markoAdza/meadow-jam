@@ -1,6 +1,7 @@
 /**
  * The difficulty curve: what level N looks like. Endless and deterministic.
- * Climbs until about level 80, then holds at "a real puzzle, still cozy" with variety.
+ * Climbs until about level 80 and holds there. From level 100 the meadow gets tough:
+ * fewer waiting spots, bigger and fuller meadows, and levels aimed at a careful player failing.
  * Parents only walk the way they face, so most of the challenge is the order you free them in.
  */
 
@@ -20,8 +21,12 @@ export const MECHANIC_START: Record<Mechanic, number> = {
   ice: 40,
 };
 
+/** Waiting spots before the tough levels. */
 export const SPOTS = 5;
-export const MAX_SPOTS = 6;
+/** First level of the tough meadow: 4 waiting spots, 3 on hard levels. */
+export const TOUGH_FROM = 100;
+
+export type Tier = 'normal' | 'breather' | 'hard' | 'veryHard';
 
 export interface LevelParams {
   level: number;
@@ -38,6 +43,11 @@ export interface LevelParams {
   maxDepth: number;
   rocks: number;
   hard: boolean;
+  /** A hard level with no spare spot: only (nearly) one right order. */
+  veryHard: boolean;
+  tier: Tier;
+  /** Waiting spots on this level. */
+  spots: number;
   /** Chance a parent faces the side that is blocked at the start, when both sides work in the plan. */
   dig: number;
   /** Parents near the edge whose babies come late, so sending them out early ties up a spot. */
@@ -47,15 +57,21 @@ export interface LevelParams {
   /** Share of the baby line hidden in bushes. */
   bushes: number;
   ice: number;
-  /** Taps allowed above the plan's minimum on hard levels. */
-  slack: number;
   breather: boolean;
   /** How often a player who doesn't plan ahead should lose (0–1). The generator aims for this. */
   targetFail: number;
+  /** From TOUGH_FROM: how often a careful one-move-ahead player should lose. Replaces targetFail there. */
+  targetCareful: number;
 }
 
 export const isHardLevel = (level: number) => level >= MECHANIC_START.hard && level % 5 === 0;
-export const isBreather = (level: number) => level > 7 && level % 7 === 0 && !isHardLevel(level);
+export const isVeryHardLevel = (level: number) => level >= TOUGH_FROM && level % 20 === 0;
+export const isBreather = (level: number) =>
+  !isHardLevel(level) && (level >= TOUGH_FROM ? level % 14 === 0 : level > 7 && level % 7 === 0);
+export const tierOf = (level: number): Tier =>
+  isVeryHardLevel(level) ? 'veryHard' : isHardLevel(level) ? 'hard' : isBreather(level) ? 'breather' : 'normal';
+/** Waiting spots on a level: 5 before the tough meadow, then 4, and 3 on hard levels. */
+export const spotsFor = (level: number) => (level < TOUGH_FROM ? SPOTS : isHardLevel(level) ? 3 : 4);
 
 /** Mechanics introduced exactly on `level`. */
 export function mechanicsIntroducedAt(level: number): Mechanic[] {
@@ -84,18 +100,23 @@ export function paramsFor(level: number): LevelParams {
       maxDepth: L === 1 ? 0 : L === 4 ? 2 : 1,
       rocks: 0,
       hard: false,
+      veryHard: false,
+      tier: 'normal',
+      spots: SPOTS,
       dig: L === 4 ? 0.6 : 0,
       decoys: 0,
       hidden: 0,
       sleepy: 0,
       bushes: 0,
       ice: 0,
-      slack: 0,
       breather: false,
       targetFail: 0,
+      targetCareful: 0,
     };
     return t;
   }
+
+  if (L >= TOUGH_FROM) return toughParams(L);
 
   const ramp = Math.min(L, 80); // the climb stops here
   const [w, h] = L < 8 ? [5, 6] : L < 12 ? [5, 7] : L < 18 ? [6, 7] : L < 26 ? [6, 8] : L < 36 ? [7, 8] : [7, 9];
@@ -135,14 +156,68 @@ export function paramsFor(level: number): LevelParams {
     maxDepth,
     rocks: has(L, 'rocks') ? clampInt(1 + (ramp - 8) / 10, 1, 5) : 0,
     hard,
+    veryHard: false,
+    tier: tierOf(L),
+    spots: SPOTS,
     dig: L < 8 ? 0.35 : breather ? 0.4 : L < 15 ? 0.7 : 0.85,
     decoys,
     hidden: has(L, 'hidden') ? clampInt(1 + (ramp - 15) / 10, 1, 4) : 0,
     sleepy: has(L, 'sleepy') ? clampInt(1 + (ramp - 22) / 13, 1, 3) : 0,
     bushes: has(L, 'bushes') ? Math.min(0.4, 0.2 + (ramp - 30) / 120) : 0,
     ice: has(L, 'ice') ? clampInt(1 + (ramp - 40) / 12, 1, 3) : 0,
-    slack: hard ? (L < 40 ? 3 : 2) : 0,
     breather,
     targetFail,
+    targetCareful: 0,
+  };
+}
+
+/**
+ * The tough meadow (level 100 on). Climbs from 100 to 200, then holds.
+ *  - normal:    4 spots, the plan keeps 3 families open (one spare spot).
+ *  - breather:  4 spots, 2 open. Every 14th level.
+ *  - hard:      3 spots, 2 open. Every 5th level. A single decoy parked fills the spare.
+ *  - very hard: 3 spots, 3 open: no spare at all. Every 20th level. No hidden parents or bushes,
+ *               so it is pure planning, never a guess.
+ */
+function toughParams(L: number): LevelParams {
+  const t = Math.min(1, (L - TOUGH_FROM) / 100);
+  const tier = tierOf(L);
+  const hard = tier === 'hard' || tier === 'veryHard';
+  const veryHard = tier === 'veryHard';
+  const breather = tier === 'breather';
+  const [w, h] = L < 150 ? [8, 9] : [8, 10];
+  const sizes: [number, number, number] = breather ? [3, 4, 3] : [2, 4, 5];
+  const avgLen = (2 * sizes[0] + 3 * sizes[1] + 4 * sizes[2]) / (sizes[0] + sizes[1] + sizes[2]);
+  const density = breather ? 0.72 : 0.8 + 0.05 * t;
+  const parents = Math.max(5, Math.round((density * w * h) / avgLen));
+  const spots = spotsFor(L);
+  const window = veryHard ? 3 : hard ? 2 : breather ? 2 : 3;
+  const maxDepth = breather ? 4 : 6 + Math.round(2 * t);
+  const minDepth = breather ? 1 : 3;
+  const targetCareful = veryHard ? 0.85 + 0.1 * t : hard ? 0.65 + 0.2 * t : breather ? 0.2 : 0.45 + 0.2 * t;
+  return {
+    level: L,
+    w,
+    h,
+    parents,
+    species: 8,
+    sizes,
+    window,
+    minDepth,
+    maxDepth,
+    rocks: clampInt(4 + 2 * t, 4, 6),
+    hard,
+    veryHard,
+    tier,
+    spots,
+    dig: breather ? 0.6 : 0.95,
+    decoys: breather ? 2 : hard && !veryHard ? 5 + Math.round(2 * t) : 4 + Math.round(2 * t),
+    hidden: veryHard ? 0 : breather ? 2 : 3 + Math.round(t),
+    sleepy: breather ? 2 : 3 + Math.round(t),
+    bushes: veryHard ? 0 : breather ? 0.2 : 0.3 + 0.1 * t,
+    ice: breather ? 1 : 2 + Math.round(2 * t),
+    breather,
+    targetFail: 0,
+    targetCareful,
   };
 }

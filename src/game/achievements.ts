@@ -3,15 +3,13 @@
  * Data-driven: a metric read from the profile, a target, and a reward.
  */
 import { DECOR, HATS, SHELVES, SLOTS, THEMES, itemOf, type Shelf } from './cosmetics';
-import type { HelperKind } from './economy';
-import { addAcorns, addHelper, speciesMet, type Profile } from './profile';
+import { addAcorns, speciesMet, type Profile } from './profile';
 import { SPECIES } from './species';
 
 export type Category = 'milestone' | 'skill' | 'daily' | 'collection';
 
 export type Reward =
   | { kind: 'acorns'; n: number }
-  | { kind: 'helper'; helper: HelperKind; n: number }
   | { kind: 'item'; shelf: Shelf; id: string };
 
 export type Metric =
@@ -19,10 +17,10 @@ export type Metric =
   | 'babies'
   | 'hardWon'
   | 'bestCombo'
-  | 'noHelperWins'
+  | 'firstTryWins'
+  | 'firstTryHard'
   | 'cleanWins'
   | 'closeCalls'
-  | 'spareHard'
   | 'goalsDone'
   | 'dayStreak'
   | 'speciesMet'
@@ -82,7 +80,6 @@ export function outfitCount(p: Profile): number {
 
 const acorns = (n: number): Reward => ({ kind: 'acorns', n });
 const item = (shelf: Shelf, id: string): Reward => ({ kind: 'item', shelf, id });
-const helper = (h: HelperKind, n = 1): Reward => ({ kind: 'helper', helper: h, n });
 
 const fmt = (n: number) => n.toLocaleString('en-US');
 
@@ -91,7 +88,7 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
   ...(
     [
       [10, 'Finding your feet', acorns(60)],
-      [25, 'Meadow regular', helper('lift', 2)],
+      [25, 'Meadow regular', acorns(220)],
       [50, 'Halfway to a hundred', item('decor', 'cottage')],
       [100, 'A hundred homecomings', item('hat', 'crown')],
       [150, 'Shepherd of the meadow', acorns(400)],
@@ -111,9 +108,9 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
   ...(
     [
       [50, 'Little helpers', acorns(40)],
-      [250, 'Full nest', helper('shuffle', 2)],
+      [250, 'Full nest', acorns(120)],
       [1000, 'Baby whisperer', acorns(250)],
-      [2500, 'Big happy family', helper('spot', 3)],
+      [2500, 'Big happy family', acorns(270)],
       [5000, 'Village of babies', acorns(800)],
       [10000, 'Ten thousand smiles', acorns(2000)],
     ] as [number, string, Reward][]
@@ -128,7 +125,7 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
   })),
   ...(
     [
-      [1, 'Brave little paw', helper('undo', 2)],
+      [1, 'Brave little paw', acorns(80)],
       [10, 'Tough cookie', acorns(200)],
       [25, 'Fearless', item('theme', 'snow')],
       [50, 'Unshakeable', acorns(800)],
@@ -145,26 +142,26 @@ export const ACHIEVEMENTS: readonly Achievement[] = [
 
   // Skill
   { id: 'combo-3', cat: 'skill', title: 'In a row', text: 'Make a ×3 family chain', metric: 'bestCombo', target: 3, reward: acorns(50) },
-  { id: 'combo-5', cat: 'skill', title: 'Conga line', text: 'Make a ×5 family chain', metric: 'bestCombo', target: 5, reward: helper('lift') },
+  { id: 'combo-5', cat: 'skill', title: 'Conga line', text: 'Make a ×5 family chain', metric: 'bestCombo', target: 5, reward: acorns(110) },
   { id: 'combo-7', cat: 'skill', title: 'Parade!', text: 'Make a ×7 family chain', metric: 'bestCombo', target: 7, reward: acorns(300) },
   { id: 'clean-5', cat: 'skill', title: 'Gentle touch', text: 'Win 5 levels without a bump', metric: 'cleanWins', target: 5, reward: acorns(50) },
-  { id: 'clean-25', cat: 'skill', title: 'Careful planner', text: 'Win 25 levels without a bump', metric: 'cleanWins', target: 25, reward: helper('undo', 3) },
+  { id: 'clean-25', cat: 'skill', title: 'Careful planner', text: 'Win 25 levels without a bump', metric: 'cleanWins', target: 25, reward: acorns(120) },
   { id: 'clean-100', cat: 'skill', title: 'Never a bump', text: 'Win 100 levels without a bump', metric: 'cleanWins', target: 100, reward: acorns(600) },
-  { id: 'solo-10', cat: 'skill', title: 'On my own', text: 'Win 10 levels without helpers', metric: 'noHelperWins', target: 10, reward: acorns(60) },
-  { id: 'solo-50', cat: 'skill', title: 'Self-made', text: 'Win 50 levels without helpers', metric: 'noHelperWins', target: 50, reward: helper('spot', 2) },
-  { id: 'solo-200', cat: 'skill', title: 'Who needs help?', text: 'Win 200 levels without helpers', metric: 'noHelperWins', target: 200, reward: acorns(900) },
-  { id: 'close-1', cat: 'skill', title: 'Phew!', text: 'Win with just one spot left free', metric: 'closeCalls', target: 1, reward: helper('shuffle') },
+  { id: 'first-10', cat: 'skill', title: 'First time lucky', text: 'Win 10 levels on the first try', metric: 'firstTryWins', target: 10, reward: acorns(150) },
+  { id: 'first-50', cat: 'skill', title: 'Sharp eyes', text: 'Win 50 levels on the first try', metric: 'firstTryWins', target: 50, reward: acorns(500) },
+  { id: 'first-200', cat: 'skill', title: 'Meadow mind', text: 'Win 200 levels on the first try', metric: 'firstTryWins', target: 200, reward: acorns(1500) },
+  { id: 'close-1', cat: 'skill', title: 'Phew!', text: 'Win with just one spot left free', metric: 'closeCalls', target: 1, reward: acorns(60) },
   { id: 'close-10', cat: 'skill', title: 'Cool under pressure', text: 'Win 10 times with just one spot free', metric: 'closeCalls', target: 10, reward: acorns(200) },
-  { id: 'spare-1', cat: 'skill', title: 'Taps to spare', text: 'Win a hard level with 3 taps left', metric: 'spareHard', target: 1, reward: acorns(80) },
-  { id: 'spare-10', cat: 'skill', title: 'Mastermind', text: 'Win 10 hard levels with 3 taps left', metric: 'spareHard', target: 10, reward: item('hat', 'wreath') },
+  { id: 'firsthard-1', cat: 'skill', title: 'Nerves of steel', text: 'Win a hard level on the first try', metric: 'firstTryHard', target: 1, reward: acorns(200) },
+  { id: 'firsthard-10', cat: 'skill', title: 'Mastermind', text: 'Win 10 hard levels on the first try', metric: 'firstTryHard', target: 10, reward: item('hat', 'wreath') },
 
   // Daily
   { id: 'goals-1', cat: 'daily', title: 'Good start', text: 'Finish a daily goal', metric: 'goalsDone', target: 1, reward: acorns(20) },
-  { id: 'goals-10', cat: 'daily', title: 'Goal getter', text: 'Finish 10 daily goals', metric: 'goalsDone', target: 10, reward: helper('lift') },
+  { id: 'goals-10', cat: 'daily', title: 'Goal getter', text: 'Finish 10 daily goals', metric: 'goalsDone', target: 10, reward: acorns(110) },
   { id: 'goals-50', cat: 'daily', title: 'Busy bee', text: 'Finish 50 daily goals', metric: 'goalsDone', target: 50, reward: item('decor', 'rainbow') },
   { id: 'goals-150', cat: 'daily', title: 'Daily devotion', text: 'Finish 150 daily goals', metric: 'goalsDone', target: 150, reward: acorns(1000) },
   { id: 'days-3', cat: 'daily', title: 'Three in a row', text: 'Finish all daily goals 3 days in a row', metric: 'dayStreak', target: 3, reward: acorns(100) },
-  { id: 'days-7', cat: 'daily', title: 'A whole week', text: 'Finish all daily goals 7 days in a row', metric: 'dayStreak', target: 7, reward: helper('spot', 2) },
+  { id: 'days-7', cat: 'daily', title: 'A whole week', text: 'Finish all daily goals 7 days in a row', metric: 'dayStreak', target: 7, reward: acorns(180) },
   { id: 'days-14', cat: 'daily', title: 'Two weeks strong', text: 'Finish all daily goals 14 days in a row', metric: 'dayStreak', target: 14, reward: acorns(500) },
   { id: 'days-30', cat: 'daily', title: 'Month of meadows', text: 'Finish all daily goals 30 days in a row', metric: 'dayStreak', target: 30, reward: acorns(1500) },
 
@@ -205,10 +202,6 @@ export function rewardText(r: Reward): string {
   switch (r.kind) {
     case 'acorns':
       return `${fmt(r.n)} acorns`;
-    case 'helper': {
-      const name = { undo: 'Undo', spot: 'Extra spot', shuffle: 'Shuffle', lift: 'Lift out' }[r.helper];
-      return r.n > 1 ? `${r.n}× ${name}` : name;
-    }
     case 'item':
       return itemOf(r.shelf, r.id)?.name ?? 'A surprise';
   }
@@ -219,9 +212,6 @@ export function grant(p: Profile, r: Reward): void {
   switch (r.kind) {
     case 'acorns':
       addAcorns(p, r.n);
-      return;
-    case 'helper':
-      if (addHelper(p, r.helper, r.n) < r.n) addAcorns(p, 30);
       return;
     case 'item': {
       const list = p.owned[SHELVES[r.shelf].owned];
